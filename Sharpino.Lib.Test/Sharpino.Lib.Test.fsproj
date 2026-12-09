@@ -16,6 +16,7 @@
     <Compile Include="Models/ContextObject/Commands.fs" />
     <Compile Include="EventStoreTests.fs" />
     <Compile Include="AggregateCache3Tests.fs" />
+    <Compile Include="OptimisticLockingTests.fs" />
     <Compile Include="EvolveSkippingErrorsTests.fs" />
     <Compile Include="SanitizerAndCausalityTests.fs" />
     <Compile Include="Main.fs" />

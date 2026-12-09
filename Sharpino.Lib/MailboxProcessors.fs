@@ -101,6 +101,38 @@ module MailBoxProcessors =
     let postToTheProcessorSync (processor: MailboxProcessor<UnitResult>) (f: unit -> Result<unit, string>) : Result<unit, string> =
         Async.RunSynchronously (processor.PostAndAsyncReply ((fun reply -> (SyncCommand f, reply)), Commons.generalAsyncTimeOut))
 
+    let aggregateProcessorKey (storageName: string) (aggregateId: Guid) =
+        sprintf "%s_%s" storageName (aggregateId.ToString())
+
+    let sortAndDeduplicateProcessorKeys (targets: seq<string * Guid>) : string list =
+        targets
+        |> Seq.distinct
+        |> Seq.sortWith (fun (s1, id1) (s2, id2) ->
+            let c = StringComparer.Ordinal.Compare(s1, s2)
+            if c <> 0 then c else id1.CompareTo(id2))
+        |> Seq.map (fun (s, id) -> aggregateProcessorKey s id)
+        |> Seq.toList
+
+    let postToMultipleProcessorsAsync (targets: seq<string * Guid>) (f: unit -> Task<Result<unit, string>>) : Task<Result<unit, string>> =
+        let keys = sortAndDeduplicateProcessorKeys targets
+        let rec loop remaining =
+            match remaining with
+            | [] -> f ()
+            | key :: rest ->
+                let processor = Processors.Instance.GetProcessor key
+                postToTheProcessorAsync processor (fun () -> loop rest)
+        loop keys
+
+    let postToMultipleProcessorsSync (targets: seq<string * Guid>) (f: unit -> Result<unit, string>) : Result<unit, string> =
+        let keys = sortAndDeduplicateProcessorKeys targets
+        let rec loop remaining =
+            match remaining with
+            | [] -> async { return f () }
+            | key :: rest ->
+                let processor = Processors.Instance.GetProcessor key
+                postToTheProcessorComputationAsync processor (fun () -> loop rest)
+        Async.RunSynchronously (loop keys)
+
     type PostInvoker =
         static member inline Invoke (_: PostInvoker, processor: MailboxProcessor<UnitResult>, f: unit -> Task<Result<unit, string>>) : Task<Result<unit, string>> =
             postToTheProcessorAsync processor f

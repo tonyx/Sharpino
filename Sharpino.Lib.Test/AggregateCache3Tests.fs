@@ -232,4 +232,69 @@ let tests =
             Expect.equal eventId 1 "Node 2 eventId resolved from L2 must be 1"
             Expect.equal node2Sample.Name "AsyncUpdatedName" "Node 2 state resolved from L2 must be 'AsyncUpdatedName'"
         }
+
+        testCase "Memoize2 is monotonic: ignores stale and equal eventIds in L1 and L2, accepts newer eventId, and allows write after Clean" <| fun () ->
+            let distCache = createMemoryDistributedCache ()
+            AggregateCache3.Instance.SetupL2AndBackplane(Some distCache, Some serializer, None)
+            AggregateCache3.Instance.Clear()
+
+            let sampleId = Guid.NewGuid()
+            let s5 = SampleObject.MkSampleObject(sampleId, "StateAt5")
+            let s3 = SampleObject.MkSampleObject(sampleId, "StaleStateAt3")
+            let s5dup = SampleObject.MkSampleObject(sampleId, "EqualStateAt5")
+            let s6 = SampleObject.MkSampleObject(sampleId, "NewerStateAt6")
+            let s1 = SampleObject.MkSampleObject(sampleId, "ResetStateAt1")
+
+            // Write eventId = 5
+            AggregateCache3.Instance.Memoize2 (5, s5) sampleId
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 5) "Initial EventId should be 5"
+
+            // Stale write eventId = 3 must be ignored
+            AggregateCache3.Instance.Memoize2 (3, s3) sampleId
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 5) "Stale write (3) must not overwrite 5"
+            let stateAfter3 = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal stateAfter3.Name "StateAt5" "State must remain StateAt5 after stale write"
+
+            // Equal write eventId = 5 must be ignored
+            AggregateCache3.Instance.Memoize2 (5, s5dup) sampleId
+            let stateAfter5dup = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal stateAfter5dup.Name "StateAt5" "Equal eventId (5) must not overwrite StateAt5"
+
+            // Verify L2 also still has StateAt5
+            AggregateCache3.Instance.ClearL1()
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 5) "L2 must still hold EventId 5"
+            let l2State = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal l2State.Name "StateAt5" "L2 must still hold StateAt5"
+
+            // Newer write eventId = 6 must succeed
+            AggregateCache3.Instance.Memoize2 (6, s6) sampleId
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 6) "Newer write (6) must update EventId"
+            let stateAfter6 = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal stateAfter6.Name "NewerStateAt6" "State must update to NewerStateAt6"
+
+            // Clean followed by lower eventId = 1 (GDPR/reset case) must succeed
+            AggregateCache3.Instance.Clean sampleId
+            AggregateCache3.Instance.Memoize2 (1, s1) sampleId
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 1) "Write after Clean must succeed"
+            let stateAfterClean = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal stateAfterClean.Name "ResetStateAt1" "State after Clean must be ResetStateAt1"
+
+        testCaseAsync "Memoize2 concurrent out-of-order writes converge to maximum eventId" <| async {
+            AggregateCache3.Instance.Clear()
+            let sampleId = Guid.NewGuid()
+            let eventIds = [ 1; 20; 5; 15; 2; 30; 12; 25; 8; 19 ]
+
+            let! _ =
+                eventIds
+                |> List.map (fun evId ->
+                    Task.Run(fun () ->
+                        let objState = SampleObject.MkSampleObject(sampleId, sprintf "State_%d" evId)
+                        AggregateCache3.Instance.Memoize2 (evId, objState) sampleId))
+                |> Task.WhenAll
+                |> Async.AwaitTask
+
+            Expect.equal (AggregateCache3.Instance.LastEventId sampleId) (Some 30) "Concurrent Memoize2 must converge to max eventId 30"
+            let finalState = AggregateCache3.Instance.GetState sampleId |> Result.get :?> SampleObject
+            Expect.equal finalState.Name "State_30" "Final cached state must correspond to eventId 30"
+        }
     ]

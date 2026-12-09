@@ -411,6 +411,9 @@ module Cache =
         let lruList = System.Collections.Generic.LinkedList<string>()
         let lruDict = System.Collections.Generic.Dictionary<string, System.Collections.Generic.LinkedListNode<string>>()
         let lruLock = obj()
+        let keyLocks = Array.init 64 (fun _ -> obj())
+        let getKeyLock (key: string) =
+            keyLocks.[(key.GetHashCode() &&& 0x7FFFFFFF) % keyLocks.Length]
 
         let checkMemoryLimits () =
             let mutable shouldEvict = false
@@ -552,52 +555,59 @@ module Cache =
 
         member this.Memoize2 (eventId: EventId, x:'A) (aggregateId: AggregateId) =
             let key = aggregateId.ToString()
-            this.Clean aggregateId
-            let boxed: obj = box x
-            let typeName = boxed.GetType().AssemblyQualifiedName
-            let json: string = System.Text.Json.JsonSerializer.Serialize(boxed, boxed.GetType(), jsonOptions)
-            let entry = {
-                EventId = eventId
-                TypeName = typeName
-                StateJson = json
-                BoxedState = Some boxed
-            }
-            try
-                statePerAggregate.Set<CachedAggregateEntry>(key, entry, entryOptions)
-                recordAccess key
-                
+            lock (getKeyLock key) (fun () ->
+                let existing = statePerAggregate.GetOrDefault<CachedAggregateEntry>(key, null)
+                if not (obj.ReferenceEquals(existing, null)) && eventId <= existing.EventId then
+                    logger.LogDebug (sprintf "AggregateCache3.Memoize2 skipping stale write for %s: incoming eventId=%d <= cached eventId=%d" key eventId existing.EventId)
+                else
+                    let boxed: obj = box x
+                    let typeName = boxed.GetType().AssemblyQualifiedName
+                    let json: string = System.Text.Json.JsonSerializer.Serialize(boxed, boxed.GetType(), jsonOptions)
+                    let entry = {
+                        EventId = eventId
+                        TypeName = typeName
+                        StateJson = json
+                        BoxedState = Some boxed
+                    }
+                    try
+                        statePerAggregate.Set<CachedAggregateEntry>(key, entry, entryOptions)
+                        recordAccess key
+                        
+                        if _backplane.IsSome then
+                            let fullKey = "statePerAggregate:" + key
+                            let msg = ZiggyCreatures.Caching.Fusion.Backplane.BackplaneMessage.CreateForEntrySet(
+                                statePerAggregate.InstanceId, 
+                                fullKey, 
+                                System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                            )
+                            _backplane.Value.PublishAsync(msg, entryOptions, System.Threading.CancellationToken.None).AsTask() |> ignore
+                    with e -> 
+                        logger.LogError (sprintf "error: cache is doing something wrong. Resetting. %A\n" e)
+                        statePerAggregate.Clear()
+                        DetailsCache.Instance.Clear()
+                        () 
+            )
+    
+        member this.Clean (aggregateId: AggregateId) =
+            let key = aggregateId.ToString()
+            lock (getKeyLock key) (fun () ->
+                lock lruLock (fun () ->
+                    match lruDict.TryGetValue(key) with
+                    | true, node ->
+                        lruList.Remove(node)
+                        lruDict.Remove(key) |> ignore
+                    | false, _ -> ()
+                )
+                statePerAggregate.Remove(key)
                 if _backplane.IsSome then
                     let fullKey = "statePerAggregate:" + key
-                    let msg = ZiggyCreatures.Caching.Fusion.Backplane.BackplaneMessage.CreateForEntrySet(
+                    let msg = ZiggyCreatures.Caching.Fusion.Backplane.BackplaneMessage.CreateForEntryRemove(
                         statePerAggregate.InstanceId, 
                         fullKey, 
                         System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
                     )
                     _backplane.Value.PublishAsync(msg, entryOptions, System.Threading.CancellationToken.None).AsTask() |> ignore
-            with e -> 
-                logger.LogError (sprintf "error: cache is doing something wrong. Resetting. %A\n" e)
-                statePerAggregate.Clear()
-                DetailsCache.Instance.Clear()
-                () 
-    
-        member this.Clean (aggregateId: AggregateId) =
-            let key = aggregateId.ToString()
-            lock lruLock (fun () ->
-                match lruDict.TryGetValue(key) with
-                | true, node ->
-                    lruList.Remove(node)
-                    lruDict.Remove(key) |> ignore
-                | false, _ -> ()
             )
-            statePerAggregate.Remove(key)
-            if _backplane.IsSome then
-                let fullKey = "statePerAggregate:" + key
-                let msg = ZiggyCreatures.Caching.Fusion.Backplane.BackplaneMessage.CreateForEntryRemove(
-                    statePerAggregate.InstanceId, 
-                    fullKey, 
-                    System.DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                )
-                _backplane.Value.PublishAsync(msg, entryOptions, System.Threading.CancellationToken.None).AsTask() |> ignore
         
         member this.Clear () =
             lock lruLock (fun () ->

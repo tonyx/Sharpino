@@ -6,7 +6,7 @@
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <PackageId>Sharpino</PackageId>
-    <Version>7.0.5</Version>
+    <Version>7.0.6</Version>
     <Authors>Antonio Lucca</Authors>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -58,19 +58,19 @@
 
         <PackageReference Include="FsToolkit.ErrorHandling" Version="5.2.0" />
 
-        <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="11.0.1" />
         <PackageReference Include="Community.Microsoft.Extensions.Caching.PostgreSql" Version="6.0.2" />
-        <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.0" />
-        <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="11.0.0" />
+        <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Options" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="11.0.1" />
 
-        <PackageReference Include="Sharpino.Core" Version="7.0.4" />
+        <PackageReference Include="Sharpino.Core" Version="7.0.6" />
 
         <PackageReference Include="System.Data.Common" Version="4.3.0" />
         <PackageReference Include="YoloDev.Expecto.TestSdk" Version="1.0.0" />
@@ -78,7 +78,7 @@
 
         <PackageReference Include="Farmer" Version="1.9.36" />
         <PackageReference Include="FSharp.Control.AsyncSeq" Version="4.15.0" />
-        <PackageReference Include="FSharp.Data" Version="8.2.0" />
+        <PackageReference Include="FSharp.Data" Version="8.2.1" />
         <PackageReference Include="FSharpPlus" Version="1.9.1" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
         <PackageReference Include="Npgsql" Version="11.0.0" />
@@ -97,19 +97,19 @@
 
         <PackageReference Include="FsToolkit.ErrorHandling" Version="5.2.0" />
 
-        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="10.0.15" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Logging" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="10.0.16" />
         <PackageReference Include="Community.Microsoft.Extensions.Caching.PostgreSql" Version="6.0.2" />
-        <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.15" />
-        <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
+        <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
 
-        <PackageReference Include="Sharpino.Core" Version="7.0.4" />
+        <PackageReference Include="Sharpino.Core" Version="7.0.6" />
 
         <PackageReference Include="System.Data.Common" Version="4.3.0" />
         <PackageReference Include="YoloDev.Expecto.TestSdk" Version="1.0.0" />
@@ -117,7 +117,7 @@
 
         <PackageReference Include="Farmer" Version="1.9.36" />
         <PackageReference Include="FSharp.Control.AsyncSeq" Version="4.15.0" />
-        <PackageReference Include="FSharp.Data" Version="8.2.0" />
+        <PackageReference Include="FSharp.Data" Version="8.2.1" />
         <PackageReference Include="FSharpPlus" Version="1.9.1" />
         <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
         <PackageReference Include="Npgsql" Version="10.0.4" />
@@ -145,10 +145,10 @@
     <PackageReference Include="Community.Microsoft.Extensions.Caching.PostgreSql" Version="6.0.2" />
     <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="9.0.23" />
 
-    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
     
-    <PackageReference Include="Sharpino.Core" Version="7.0.4" />
+    <PackageReference Include="Sharpino.Core" Version="7.0.6" />
 
     <PackageReference Include="System.Data.Common" Version="4.3.0" />
     <PackageReference Include="YoloDev.Expecto.TestSdk" Version="1.0.0" />
@@ -156,7 +156,7 @@
 
     <PackageReference Include="Farmer" Version="1.9.36" />
     <PackageReference Include="FSharp.Control.AsyncSeq" Version="4.15.0" />
-    <PackageReference Include="FSharp.Data" Version="8.2.0" />
+    <PackageReference Include="FSharp.Data" Version="8.2.1" />
     <PackageReference Include="FSharpPlus" Version="1.9.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Npgsql" Version="10.0.4" />
@@ -181,13 +181,13 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="8.0.1" />
     <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.1" />
-    <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="8.0.25" />
+    <PackageReference Include="Microsoft.Extensions.Caching.SqlServer" Version="8.0.34" />
     <PackageReference Include="Community.Microsoft.Extensions.Caching.PostgreSql" Version="6.0.2" />
-    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="8.0.33" />
-    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.15" />
-    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.15" />
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="8.0.34" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Memory" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.16" />
     
-    <PackageReference Include="Sharpino.Core" Version="7.0.3" />
+    <PackageReference Include="Sharpino.Core" Version="7.0.6" />
     
     <PackageReference Include="System.Data.Common" Version="4.3.0" />
     <PackageReference Include="YoloDev.Expecto.TestSdk" Version="1.0.0" />
@@ -195,7 +195,7 @@
 
     <PackageReference Include="Farmer" Version="1.9.36" />
     <PackageReference Include="FSharp.Control.AsyncSeq" Version="4.15.0" />
-    <PackageReference Include="FSharp.Data" Version="8.2.0" />
+    <PackageReference Include="FSharp.Data" Version="8.2.1" />
     <PackageReference Include="FSharpPlus" Version="1.9.1" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="Npgsql" Version="8.0.9" />
@@ -209,12 +209,12 @@
     <PackageReference Include="FSharp.SystemTextJson" Version="1.4.36" />
 
     <PackageReference Include="MQTTnet" Version="5.2.0.1603" />
-    <PackageReference Include="RabbitMQ.Client" Version="7.2.2" />
-    <PackageReference Include="StackExchange.Redis" Version="3.4.35" />
-    <PackageReference Include="ZiggyCreatures.FusionCache" Version="2.9.0" />
-    <PackageReference Include="ZiggyCreatures.FusionCache.Locking.AsyncKeyed" Version="2.9.0" />
-    <PackageReference Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.9.0" />
-    <PackageReference Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" Version="2.9.0" />
+    <PackageReference Include="RabbitMQ.Client" Version="7.3.0" />
+    <PackageReference Include="StackExchange.Redis" Version="3.5.0" />
+    <PackageReference Include="ZiggyCreatures.FusionCache" Version="2.10.0" />
+    <PackageReference Include="ZiggyCreatures.FusionCache.Locking.AsyncKeyed" Version="2.10.0" />
+    <PackageReference Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.10.0" />
+    <PackageReference Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" Version="2.10.0" />
   </ItemGroup>
 
   <!-- needed if you are developing the core: -->

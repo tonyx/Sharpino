@@ -58,6 +58,56 @@ module CommandHandler =
     type UnitResult = ((unit -> unit) * AsyncReplyChannel<unit>)
    
     let logger = builder.Services.BuildServiceProvider().GetRequiredService<ILoggerFactory>().CreateLogger("Sharpino.CommandHandler")
+
+    let mutable optimisticLockMaxRetries = myConfig.GetValue<int>("CommandHandler:OptimisticLockMaxRetries", 1)
+
+    let isOptimisticLockError (err: string) =
+        not (String.IsNullOrEmpty err) &&
+        (err.Contains("P0001", StringComparison.OrdinalIgnoreCase)
+         || err.Contains("Optimistic locking check failed", StringComparison.OrdinalIgnoreCase)
+         || err.Contains("optimistic lock failure", StringComparison.OrdinalIgnoreCase))
+
+    let evictAggregatesFromCache (ids: seq<Guid>) (err: string) =
+        let distinctIds = ids |> Seq.distinct |> Seq.toList
+        logger.LogWarning(sprintf "Optimistic lock failure detected (%s). Evicting AggregateCache3 for %d aggregate(s): %A" err distinctIds.Length distinctIds)
+        for id in distinctIds do
+            AggregateCache3.Instance.Clean id
+
+    let inline evictIfOptimisticLock (ids: seq<Guid>) (res: Result<'T, string>) : Result<'T, string> =
+        match res with
+        | Error err when isOptimisticLockError err ->
+            evictAggregatesFromCache ids err
+            Error err
+        | other -> other
+
+    let inline evictIfOptimisticLockAsync (ids: seq<Guid>) (resTask: Task<Result<'T, string>>) : Task<Result<'T, string>> =
+        task {
+            let! res = resTask
+            return evictIfOptimisticLock ids res
+        }
+
+    let executeWithOptimisticLockRetrySync (attempt: unit -> Result<unit, string>) : Result<unit, string> =
+        let maxRetries = max 0 optimisticLockMaxRetries
+        let rec loop retriesLeft =
+            match attempt () with
+            | Ok () -> Ok ()
+            | Error err when isOptimisticLockError err && retriesLeft > 0 ->
+                loop (retriesLeft - 1)
+            | Error err -> Error err
+        loop maxRetries
+
+    let executeWithOptimisticLockRetryAsync (ct: CancellationToken) (attempt: unit -> Task<Result<unit, string>>) : Task<Result<unit, string>> =
+        let maxRetries = max 0 optimisticLockMaxRetries
+        let rec loop retriesLeft =
+            task {
+                let! res = attempt ()
+                match res with
+                | Ok () -> return Ok ()
+                | Error err when isOptimisticLockError err && retriesLeft > 0 && not ct.IsCancellationRequested ->
+                    return! loop (retriesLeft - 1)
+                | Error err -> return Error err
+            }
+        loop maxRetries
      
     [<Obsolete("This method is deprecated and will be removed in a future version. Please config log on appsettings.json")>]
     let setLogger (newLogger: ILogger) =
@@ -684,6 +734,7 @@ module CommandHandler =
                                 streamAggregateId
                                 md
                                 (events |>> _.Serialize)
+                            |> evictIfOptimisticLock [id; streamAggregateId]
                         
                         AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) streamAggregateId
 
@@ -695,11 +746,12 @@ module CommandHandler =
                             optionallySendAggregateEventsAsync<'A2, 'E2> ('A2.Version + 'A2.StorageName) messageSenders streamAggregateId events streamEventId (ids |> List.last)
                         return ()
                     }
-        #if USING_MAILBOXPROCESSOR         
-            let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A2.StorageName (streamAggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+        #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, id); ('A2.StorageName, streamAggregateId)]
+                (fun () -> executeWithOptimisticLockRetrySync command)
         #else
-            command ()
+            executeWithOptimisticLockRetrySync command
         #endif
     
     let inline runDeleteAndTwoAggregateCommandsMd<'A, 'E, 'A1, 'E1, 'A2, 'E2, 'F
@@ -737,7 +789,8 @@ module CommandHandler =
         (command2: AggregateCommand<'A2, 'E2>)
         (predicate: 'A -> bool) =
             logger.LogDebug (sprintf "runDeleteAndTwoAggregateCommandsMd %A" 'A1.StorageName)
-            result {
+            let command = fun () ->
+              result {
                 let! eventId, state =
                     getAggregateFreshState<'A, 'E, 'F> aggregateId eventStore
                 do!
@@ -776,7 +829,8 @@ module CommandHandler =
                         [
                             (eventIdA1, eventsA1 |>> _.Serialize, 'A1.Version, 'A1.StorageName, aggregateId1)
                             (eventIdA2, eventsA2 |>> _.Serialize, 'A2.Version, 'A2.StorageName, aggregateId2)
-                        ]    
+                        ]
+                    |> evictIfOptimisticLock [aggregateId; aggregateId1; aggregateId2]
                 
                 AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[0] |> List.last, newStateA1 |> box) aggregateId1
                 AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[1] |> List.last, newStateA2 |> box) aggregateId2
@@ -786,7 +840,14 @@ module CommandHandler =
                 let _ = optionallySendAggregateEventsAsync<'A2, 'E2> ('A2.StorageName + 'A2.Version) messageSenders aggregateId2 eventsA2 eventIdA2 (newLastStateIdsList.[1] |> List.last)
                 
                 return ()    
-            }
+              }
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A.StorageName, aggregateId); ('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
         
     let inline foldCommands<'A, 'E when 'E:> Event<'A>>
         (initialState: 'A)
@@ -825,7 +886,8 @@ module CommandHandler =
         (command1: List<AggregateCommand<'A1, 'E1>>)
         (predicate: 'A -> bool) =
             logger.LogDebug "runDeleteAndNAggregateCommandsMd"
-            result
+            let command = fun () ->
+              result
                 {
                     do! 
                         (aggregateIds1.Length = command1.Length)
@@ -900,6 +962,7 @@ module CommandHandler =
                             aggregateId
                             (toBeDeleted |> unbox<'A>).Serialize
                             allPacked
+                        |> evictIfOptimisticLock (aggregateId :: uniqueAggregateIds1)
                             
                     DetailsCache.Instance.RefreshDependentDetailsAsync(aggregateId, Some CancellationToken.None).GetAwaiter().GetResult()
                     let _ =
@@ -937,6 +1000,12 @@ module CommandHandler =
                             
                     return ()
                 }
+            #if USING_MAILBOXPROCESSOR
+            let targets = ('A.StorageName, aggregateId) :: (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
     
     let inline runDeleteAndTwoNAggregateCommandsMd<'A, 'E, 'A1, 'E1, 'A2, 'E2, 'F
         when 'A : (member Id: Guid)
@@ -974,7 +1043,8 @@ module CommandHandler =
         (predicate: 'A -> bool) =
             
             logger.LogDebug "runDeleteAndTwoNAggregateCommandsMd"
-            result
+            let command = fun () ->
+              result
                 {
                     do!
                         ((aggregateIds1.Length = command1.Length) &&
@@ -1101,6 +1171,7 @@ module CommandHandler =
                             aggregateId
                             (toBeDeleted |> unbox<'A>).Serialize
                             allPacked
+                        |> evictIfOptimisticLock (aggregateId :: uniqueAggregateIds1 @ uniqueAggregateIds2)
                     
                     let newDbBasedEventIds1 =
                         dbNewStatesEventIds
@@ -1162,6 +1233,15 @@ module CommandHandler =
                      
                     return ()
                 }
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                ('A.StorageName, aggregateId)
+                :: (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
         
     let inline runInitAndCommand<'A, 'E, 'A1, 'F
         when 'A: (static member Zero: 'A)
@@ -1220,6 +1300,7 @@ module CommandHandler =
                         |>> fun x -> x.Serialize
                     let! ids =
                         events' |> storage.SetInitialAggregateStateAndAddAggregateEventsMd eventId initialInstance.Id 'A2.Version 'A2.StorageName aggregateId initialInstance.Serialize 'A1.Version 'A1.StorageName md
+                        |> evictIfOptimisticLock [aggregateId]
                         
                     AggregateCache3.Instance.Memoize2 (0, initialInstance |> box) initialInstance.Id
                     AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) aggregateId
@@ -1237,9 +1318,9 @@ module CommandHandler =
                 
         #if USING_MAILBOXPROCESSOR         
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A1.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorSync processor (fun () -> executeWithOptimisticLockRetrySync command)
         #else
-            command ()
+            executeWithOptimisticLockRetrySync command
         #endif
 
     let inline runInitAndTwoAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'F, 'A3
@@ -1276,14 +1357,11 @@ module CommandHandler =
         (ct: Option<CancellationToken>)
         =
             logger.LogDebug (sprintf "runInitAndTwoAggregateCommandsMdAsync %A %A" 'A1.StorageName command1)
+            let ctVal = ct |> Option.defaultValue CancellationToken.None
             let command = fun () ->
                 taskResult {
-                    let ct = 
-                        match ct with
-                        | Some c -> c
-                        | None -> CancellationToken.None
-                    let! eventId1, state1 = getAggregateFreshStateAsync<'A1, 'E1, 'F> aggregateId1 eventStore (Some ct)
-                    let! eventId2, state2 = getAggregateFreshStateAsync<'A2, 'E2, 'F> aggregateId2 eventStore (Some ct)
+                    let! eventId1, state1 = getAggregateFreshStateAsync<'A1, 'E1, 'F> aggregateId1 eventStore (Some ctVal)
+                    let! eventId2, state2 = getAggregateFreshStateAsync<'A2, 'E2, 'F> aggregateId2 eventStore (Some ctVal)
                     let! newState1, events1 =
                         state1
                         |> unbox
@@ -1306,7 +1384,8 @@ module CommandHandler =
                         ]
 
                     let! ids = 
-                        eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync(initialInstance.Id, 'A3.Version, 'A3.StorageName, initialInstance.Serialize, md, multiEvents, ct)
+                        eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync(initialInstance.Id, 'A3.Version, 'A3.StorageName, initialInstance.Serialize, md, multiEvents, ctVal)
+                        |> evictIfOptimisticLockAsync [aggregateId1; aggregateId2]
 
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
@@ -1324,7 +1403,13 @@ module CommandHandler =
 
                     return ()    
                 }
-            command()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsAsync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetryAsync ctVal command)
+            #else
+            executeWithOptimisticLockRetryAsync ctVal command
+            #endif
 
     let inline runInitAndThreeAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F, 'A4
         when 'A1 : (member Id: Guid)
@@ -1369,15 +1454,12 @@ module CommandHandler =
         (ct: Option<CancellationToken>)
         =
             logger.LogDebug (sprintf "runInitAndThreeAggregateCommandsMdAsync %A %A %A %A %A %A %A %A %A" 'A1.StorageName 'A2.StorageName 'A3.StorageName command1 command2 command3 aggregateId1 aggregateId2 aggregateId3)
+            let ctVal = ct |> Option.defaultValue CancellationToken.None
             let command = fun () ->
                 taskResult {
-                    let ct =
-                        match ct with
-                        | Some c -> c
-                        | None -> CancellationToken.None
-                    let! eventId1, state1 = getAggregateFreshStateAsync<'A1, 'E1, 'F> aggregateId1 eventStore (Some ct)
-                    let! eventId2, state2 = getAggregateFreshStateAsync<'A2, 'E2, 'F> aggregateId2 eventStore (Some ct)
-                    let! eventId3, state3 = getAggregateFreshStateAsync<'A3, 'E3, 'F> aggregateId3 eventStore (Some ct)
+                    let! eventId1, state1 = getAggregateFreshStateAsync<'A1, 'E1, 'F> aggregateId1 eventStore (Some ctVal)
+                    let! eventId2, state2 = getAggregateFreshStateAsync<'A2, 'E2, 'F> aggregateId2 eventStore (Some ctVal)
+                    let! eventId3, state3 = getAggregateFreshStateAsync<'A3, 'E3, 'F> aggregateId3 eventStore (Some ctVal)
                     let! newState1, events1 =
                         state1
                         |> unbox
@@ -1408,7 +1490,8 @@ module CommandHandler =
                         ]
 
                     let! ids = 
-                        eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync(initialInstance.Id, 'A4.Version, 'A4.StorageName, initialInstance.Serialize, md, multiEvents, ct)
+                        eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync(initialInstance.Id, 'A4.Version, 'A4.StorageName, initialInstance.Serialize, md, multiEvents, ctVal)
+                        |> evictIfOptimisticLockAsync [aggregateId1; aggregateId2; aggregateId3]
 
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
@@ -1429,7 +1512,13 @@ module CommandHandler =
 
                     return ()    
                 }
-            command()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsAsync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2); ('A3.StorageName, aggregateId3)]
+                (fun () -> executeWithOptimisticLockRetryAsync ctVal command)
+            #else
+            executeWithOptimisticLockRetryAsync ctVal command
+            #endif
 
 
     let inline runInitAndNAggregateCommandsMd<'A1, 'E1, 'A2, 'F
@@ -1489,6 +1578,7 @@ module CommandHandler =
                     let! eventIds =
                         currentStateEventIdEventsAndAggregateIds
                         |> storage.SetInitialAggregateStateAndMultiAddAggregateEventsMd initialInstance.Id 'A2.Version 'A2.StorageName initialInstance.Serialize md 
+                        |> evictIfOptimisticLock aggregateIds
                     
                     let finalWrittenEventIds = eventIds |>> List.last  
                         
@@ -1518,7 +1608,12 @@ module CommandHandler =
                         
                     return ()
                 }
-            command ()
+            #if USING_MAILBOXPROCESSOR
+            let targets = aggregateIds |> List.map (fun x -> ('A1.StorageName, x))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
 
     let inline runInitAndNAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'F
         when 'A1: (member Id: Guid)
@@ -1578,6 +1673,7 @@ module CommandHandler =
 
                     let! eventIds =
                         storage.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync (initialInstance.Id, 'A2.Version, 'A2.StorageName, initialInstance.Serialize, md, currentStateEventIdEventsAndAggregateIds, ct)
+                        |> evictIfOptimisticLockAsync aggregateIds
                     
                     let finalWrittenEventIds = eventIds |>> List.last  
                         
@@ -1605,7 +1701,12 @@ module CommandHandler =
                         
                     return ()
                 }
-            command ()
+            #if USING_MAILBOXPROCESSOR
+            let targets = aggregateIds |> List.map (fun x -> ('A1.StorageName, x))
+            MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct command)
+            #else
+            executeWithOptimisticLockRetryAsync ct command
+            #endif
     let inline runInitAndAggregateCommandMdAsync<'A1, 'E1, 'A2, 'F
         when 'A1 : (member Id: Guid)
         and 'A1 : (member Serialize: 'F)
@@ -1652,6 +1753,7 @@ module CommandHandler =
                             currentStateEventIdEventsAndAggregateIds,
                             ct
                         )
+                        |> evictIfOptimisticLockAsync [aggregateId]
                     let ids = eventIds.[0]
                     AggregateCache3.Instance.Memoize2 (0, initialInstance |> box) initialInstance.Id
                     AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) aggregateId
@@ -1671,9 +1773,9 @@ module CommandHandler =
                 
         #if USING_MAILBOXPROCESSOR         
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A1.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorAsync processor (fun () -> executeWithOptimisticLockRetryAsync ct command)
         #else
-            command ()
+            executeWithOptimisticLockRetryAsync ct command
         #endif
     let inline runThreeAggregateCommandsMdAsync2<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -1750,8 +1852,10 @@ module CommandHandler =
                         ]
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ()
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
                     let! ids =
                         eventStore.MultiAddAggregateEventsMdAsync2 (multiEvents, metadata, extraContextConstraintsMap, ct)
+                        |> evictIfOptimisticLockAsync (seq { yield aggregateId1; yield aggregateId2; yield aggregateId3; yield! extraIds })
 
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
@@ -1770,7 +1874,13 @@ module CommandHandler =
                     return ()
                 }
                     
-            command()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsAsync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2); ('A3.StorageName, aggregateId3)]
+                (fun () -> executeWithOptimisticLockRetryAsync ct command)
+            #else
+            executeWithOptimisticLockRetryAsync ct command
+            #endif
 
     let inline runThreeAggregateCommandsMdAsync3<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -1847,8 +1957,10 @@ module CommandHandler =
                         ]
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ct
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
                     let! ids =
                         eventStore.MultiAddAggregateEventsMdAsync2 (multiEvents, metadata, extraContextConstraintsMap, ct)
+                        |> evictIfOptimisticLockAsync (seq { yield aggregateId1; yield aggregateId2; yield aggregateId3; yield! extraIds })
 
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
@@ -1867,7 +1979,13 @@ module CommandHandler =
                     return ()
                 }
                     
-            command()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsAsync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2); ('A3.StorageName, aggregateId3)]
+                (fun () -> executeWithOptimisticLockRetryAsync ct command)
+            #else
+            executeWithOptimisticLockRetryAsync ct command
+            #endif
     let inline runThreeAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
         and 'A1 : (member Serialize: 'F)
@@ -1994,6 +2112,7 @@ module CommandHandler =
                         ]
                     let! ids =
                         eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMd initialInstance.Id 'A3.Version 'A3.StorageName initialInstance.Serialize md multiEvents
+                        |> evictIfOptimisticLock [aggregateId1; aggregateId2]
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
                     AggregateCache3.Instance.Memoize2 (0, initialInstance |> box) initialInstance.Id
@@ -2013,7 +2132,13 @@ module CommandHandler =
                     
                     return ()
                 }
-            command()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
             
     let inline runInitAndTwoAggregateCommands<'A1, 'E1, 'A2, 'E2, 'F, 'A3
         when 'A1 : (member Id: Guid)
@@ -2116,6 +2241,7 @@ module CommandHandler =
                         ]
                     let! ids =
                         eventStore.SetInitialAggregateStateAndMultiAddAggregateEventsMd initialInstance.Id 'A4.Version 'A4.StorageName initialInstance.Serialize md multiEvents
+                        |> evictIfOptimisticLock [aggregateId1; aggregateId2; aggregateId3]
                     
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, newState2 |> box) aggregateId2
@@ -2138,7 +2264,13 @@ module CommandHandler =
                  
                     return ()
                 }
-            command ()
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2); ('A3.StorageName, aggregateId3)]
+                (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
             
     let inline runInitAndThreeAggregateCommands<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F, 'A4
         when 'A1 : (member Id: Guid)
@@ -2342,7 +2474,9 @@ module CommandHandler =
                             executedCommand.SerializedEvents
                             |> List.traverseResultM (fun s -> 'E.Deserialize s)
                             
-                        let! ids = storeEvents storage messageSenders executedCommand
+                        let! ids =
+                            storeEvents storage messageSenders executedCommand
+                            |> evictIfOptimisticLock [aggregateId]
                         AggregateCache3.Instance.Memoize2 (ids |> List.last, executedCommand.NewState |> box) aggregateId
                          
                         DetailsCache.Instance.RefreshDependentDetailsAsync(aggregateId, Some CancellationToken.None).GetAwaiter().GetResult()
@@ -2355,9 +2489,9 @@ module CommandHandler =
                     }
         #if USING_MAILBOXPROCESSOR        
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorSync processor (fun () -> executeWithOptimisticLockRetrySync command)
         #else    
-            command ()
+            executeWithOptimisticLockRetrySync command
         #endif
 
     let inline runAggregateCommandWithCausalityMd<'A, 'E, 'F
@@ -2389,6 +2523,7 @@ module CommandHandler =
                             
                         let! ids =
                             storage.AddAggregateEventsWithCausalityMd executedCommand.EventId executedCommand.Version executedCommand.StorageName executedCommand.AggregateId executedCommand.Metadata executedCommand.SerializedEvents correlationId causationId
+                            |> evictIfOptimisticLock [aggregateId]
                         AggregateCache3.Instance.Memoize2 (ids |> List.last, executedCommand.NewState |> box) aggregateId
                          
                         DetailsCache.Instance.RefreshDependentDetailsAsync(aggregateId, Some CancellationToken.None).GetAwaiter().GetResult()
@@ -2399,7 +2534,12 @@ module CommandHandler =
                             
                         return ()
                     }
-            commandAction ()
+        #if USING_MAILBOXPROCESSOR
+            let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A.StorageName (aggregateId.ToString()))
+            MailBoxProcessors.postToTheProcessorSync processor (fun () -> executeWithOptimisticLockRetrySync commandAction)
+        #else
+            executeWithOptimisticLockRetrySync commandAction
+        #endif
 
     let inline runAggregateCommandMdAsync2<'A, 'E, 'F
         when 'E :> Event<'A>
@@ -2430,9 +2570,11 @@ module CommandHandler =
 
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ()
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
 
                     let! ids =
                         storage.AddAggregateEventsMdAsync2(eventId, 'A.Version, 'A.StorageName, aggregateId, md, events |>> _.Serialize, extraContextConstraintsMap,  ct)
+                        |> evictIfOptimisticLockAsync (seq { yield aggregateId; yield! extraIds })
                    
                     AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) aggregateId
 
@@ -2444,9 +2586,9 @@ module CommandHandler =
                 }
         #if USING_MAILBOXPROCESSOR        
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorAsync processor (fun () -> executeWithOptimisticLockRetryAsync ct command)
         #else    
-            command ()
+            executeWithOptimisticLockRetryAsync ct command
         #endif    
 
     let inline runAggregateCommandMdAsync3<'A, 'E, 'F
@@ -2478,9 +2620,11 @@ module CommandHandler =
 
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ct
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
 
                     let! ids =
                         storage.AddAggregateEventsMdAsync2(eventId, 'A.Version, 'A.StorageName, aggregateId, md, events |>> _.Serialize, extraContextConstraintsMap,  ct)
+                        |> evictIfOptimisticLockAsync (seq { yield aggregateId; yield! extraIds })
                    
                     AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) aggregateId
 
@@ -2492,9 +2636,9 @@ module CommandHandler =
                 }
         #if USING_MAILBOXPROCESSOR        
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorAsync processor (fun () -> executeWithOptimisticLockRetryAsync ct command)
         #else    
-            command ()
+            executeWithOptimisticLockRetryAsync ct command
         #endif    
     let inline runAggregateCommandMdAsync<'A, 'E, 'F
         when 'E :> Event<'A>
@@ -2525,6 +2669,7 @@ module CommandHandler =
 
                     let! ids =
                         storage.AddAggregateEventsMdAsync(eventId, 'A.Version, 'A.StorageName, aggregateId, md, events |>> _.Serialize, ct)
+                        |> evictIfOptimisticLockAsync [aggregateId]
                    
                     AggregateCache3.Instance.Memoize2 (ids |> List.last, newState |> box) aggregateId
 
@@ -2537,9 +2682,9 @@ module CommandHandler =
                 }
         #if USING_MAILBOXPROCESSOR        
             let processor = MailBoxProcessors.Processors.Instance.GetProcessor (sprintf "%s_%s" 'A.StorageName (aggregateId.ToString()))
-            MailBoxProcessors.postToTheProcessor processor command
+            MailBoxProcessors.postToTheProcessorAsync processor (fun () -> executeWithOptimisticLockRetryAsync ct command)
         #else    
-            command ()
+            executeWithOptimisticLockRetryAsync ct command
         #endif    
             
     let inline runAggregateCommand<'A, 'E, 'F
@@ -2646,6 +2791,7 @@ module CommandHandler =
                     let! dbEventIds =
                         currentEventIdsEventsAndAggregateIds
                         |> eventStore.MultiAddAggregateEventsMd md
+                        |> evictIfOptimisticLock uniqueAggregateIds
                     
                     for i in 0 .. (uniqueAggregateIds.Length - 1) do
                         AggregateCache3.Instance.Memoize2 (dbEventIds.[i] |> List.last, newStates.[i] |> box) uniqueAggregateIds.[i]
@@ -2677,7 +2823,12 @@ module CommandHandler =
                     return ()    
                 }
             
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets = aggregateIds |> List.map (fun x -> ('A1.StorageName, x))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
         
     let inline forceRunNAggregateCommands<'A1, 'E1, 'F
         when 'A1 : (member Id: Guid)
@@ -2750,6 +2901,7 @@ module CommandHandler =
                         |>> fun (eventId, events, id) -> (eventId, events, 'A1.Version, 'A1.StorageName, id)
                     let! storedEventIds =
                         eventStore.MultiAddAggregateEventsMd md currentStateEventIdEventsAndAggregateIds
+                        |> evictIfOptimisticLock aggregateIds
                   
                     for i in 0..(aggregateIds.Length - 1) do
                         AggregateCache3.Instance.Memoize2 (storedEventIds.[i] |> List.last, newStates.[i] |> box) aggregateIds.[i]
@@ -2781,7 +2933,12 @@ module CommandHandler =
                     
                     return ()    
                 }
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets = aggregateIds |> List.map (fun x -> ('A1.StorageName, x))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
                 
     let inline runNAggregateCommandsMdAsync<'A1, 'E1, 'F
         when 'A1 : (member Id: Guid)
@@ -2800,75 +2957,83 @@ module CommandHandler =
         (commands: List<AggregateCommand<'A1, 'E1>>)
         (cancellationToken: Option<CancellationToken>)
         =
-            taskResult {
-                logger.LogDebug "runNAggregateCommandsMdAsync"
-                let aggregateIdsAreUnique = aggregateIds |> List.distinct |> List.length = aggregateIds.Length
-                let ct = defaultArg cancellationToken CancellationToken.None
+            logger.LogDebug "runNAggregateCommandsMdAsync"
+            let aggregateIdsAreUnique = aggregateIds |> List.distinct |> List.length = aggregateIds.Length
+            let ct = defaultArg cancellationToken CancellationToken.None
 
-                if (not aggregateIdsAreUnique) then
-                    return! Error "aggregateIds are not unique"
-                else
-                let! states =
-                    aggregateIds
-                    |> List.traverseResultM (fun id -> getAggregateFreshState<'A1, 'E1, 'F> id eventStore)
+            if (not aggregateIdsAreUnique) then
+                task { return Error "aggregateIds are not unique" }
+            else
+                let commands = fun () ->
+                  taskResult {
+                    let! states =
+                        aggregateIds
+                        |> List.traverseResultM (fun id -> getAggregateFreshState<'A1, 'E1, 'F> id eventStore)
 
-                let states' = 
-                    states 
-                    |>> fun (_, state) -> state
-                let lastEventIds =
-                    states
-                    |>> fun (eventId, _) -> eventId
-                let statesAndCommands =
-                    List.zip states' commands
+                    let states' = 
+                        states 
+                        |>> fun (_, state) -> state
+                    let lastEventIds =
+                        states
+                        |>> fun (eventId, _) -> eventId
+                    let statesAndCommands =
+                        List.zip states' commands
 
-                let! stateEvents =
-                    statesAndCommands
-                    |>> fun (state, command) -> (command.Execute (state |> unbox))
-                    |> List.traverseResultM id
+                    let! stateEvents =
+                        statesAndCommands
+                        |>> fun (state, command) -> (command.Execute (state |> unbox))
+                        |> List.traverseResultM id
 
-                let newStates =
-                    stateEvents 
-                    |>> fun (state, _) -> state
-                let events =
-                    stateEvents
-                    |>> fun (_, events) -> events
+                    let newStates =
+                        stateEvents 
+                        |>> fun (state, _) -> state
+                    let events =
+                        stateEvents
+                        |>> fun (_, events) -> events
+                        
+                    let serializedEvents =
+                        events 
+                        |>> fun x -> x |>> fun (z: 'E1) -> z.Serialize
+                    let currentStateEventIdEventsAndAggregateIds =
+                        List.zip3 lastEventIds serializedEvents aggregateIds
+                        |>> fun (eventId, events, id) -> (eventId, events, 'A1.Version, 'A1.StorageName, id)
+
+                    let! storedEventIds =
+                        eventStore.MultiAddAggregateEventsMdAsync (currentStateEventIdEventsAndAggregateIds, md, ct)
+                        |> evictIfOptimisticLockAsync aggregateIds
                     
-                let serializedEvents =
-                    events 
-                    |>> fun x -> x |>> fun (z: 'E1) -> z.Serialize
-                let currentStateEventIdEventsAndAggregateIds =
-                    List.zip3 lastEventIds serializedEvents aggregateIds
-                    |>> fun (eventId, events, id) -> (eventId, events, 'A1.Version, 'A1.StorageName, id)
-
-                let! storedEventIds =
-                    eventStore.MultiAddAggregateEventsMdAsync (currentStateEventIdEventsAndAggregateIds, md, ct)
-                
-                for i in 0..(aggregateIds.Length - 1) do
-                    AggregateCache3.Instance.Memoize2 (storedEventIds.[i] |> List.last, newStates.[i] |> box) aggregateIds.[i]
-                    mkAggregateSnapshotIfIntervalPassed2<'A1, 'E1, 'F> eventStore aggregateIds.[i] (newStates.[i] |> unbox) (storedEventIds.[i] |> List.last) |> ignore
-                
-                let duplicatedIds =
-                    aggregateIds
-                    |> List.groupBy id
-                    |> List.filter (fun (_, x) -> x.Length > 1)
-                    |> List.map fst
-                
-                let _ =
-                    duplicatedIds
-                    |> List.iter (fun x -> AggregateCache3.Instance.Clean x)
-                
-                DetailsCache.Instance.RefreshDependentDetailsSafeFireAndForget aggregateIds
+                    for i in 0..(aggregateIds.Length - 1) do
+                        AggregateCache3.Instance.Memoize2 (storedEventIds.[i] |> List.last, newStates.[i] |> box) aggregateIds.[i]
+                        mkAggregateSnapshotIfIntervalPassed2<'A1, 'E1, 'F> eventStore aggregateIds.[i] (newStates.[i] |> unbox) (storedEventIds.[i] |> List.last) |> ignore
                     
-                let aggregateIdAndInitialEventIdEndEventIdAndEvents =
-                    let initialEventIdEndEventIdAndEvents =
-                        List.zip3 lastEventIds (storedEventIds |>> List.last) events
-                    List.zip aggregateIds initialEventIdEndEventIdAndEvents
-                    |>> fun (id, (eventId, storedEventIds, events)) -> (id, eventId, storedEventIds, events)
-                
-                let _ =
-                    optionallySendMultipleAggregateEventsAsync<'A1, 'E1> ('A1.Version + 'A1.StorageName) messageSenders aggregateIdAndInitialEventIdEndEventIdAndEvents 
-                return () 
-            }
+                    let duplicatedIds =
+                        aggregateIds
+                        |> List.groupBy id
+                        |> List.filter (fun (_, x) -> x.Length > 1)
+                        |> List.map fst
+                    
+                    let _ =
+                        duplicatedIds
+                        |> List.iter (fun x -> AggregateCache3.Instance.Clean x)
+                    
+                    DetailsCache.Instance.RefreshDependentDetailsSafeFireAndForget aggregateIds
+                        
+                    let aggregateIdAndInitialEventIdEndEventIdAndEvents =
+                        let initialEventIdEndEventIdAndEvents =
+                            List.zip3 lastEventIds (storedEventIds |>> List.last) events
+                        List.zip aggregateIds initialEventIdEndEventIdAndEvents
+                        |>> fun (id, (eventId, storedEventIds, events)) -> (id, eventId, storedEventIds, events)
+                    
+                    let _ =
+                        optionallySendMultipleAggregateEventsAsync<'A1, 'E1> ('A1.Version + 'A1.StorageName) messageSenders aggregateIdAndInitialEventIdEndEventIdAndEvents 
+                    return () 
+                  }
+                #if USING_MAILBOXPROCESSOR
+                let targets = aggregateIds |> List.map (fun x -> ('A1.StorageName, x))
+                MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct commands)
+                #else
+                executeWithOptimisticLockRetryAsync ct commands
+                #endif
 
     let inline runNAggregateCommands<'A1, 'E1, 'F
         when 'A1 : (member Id: Guid)
@@ -2915,7 +3080,8 @@ module CommandHandler =
         (command2: AggregateCommand<'A2, 'E2>)
         =
             logger.LogDebug "runTwoAggregateCommandsMd"
-            result {
+            let command = fun () ->
+              result {
                 let! firstExecutedCommand =  preExecuteAggregateCommandMd<'A1, 'E1, 'F> aggregateId1 eventStore messageSenders md command1
                 let! secondExecutedCommand = preExecuteAggregateCommandMd<'A2, 'E2, 'F> aggregateId2 eventStore messageSenders md command2
                 
@@ -2931,6 +3097,7 @@ module CommandHandler =
                     storeMultipleEvents eventStore messageSenders
                         [firstExecutedCommand
                          secondExecutedCommand]
+                    |> evictIfOptimisticLock [aggregateId1; aggregateId2]
                 
                 AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, firstExecutedCommand.NewState |> box) aggregateId1
                 AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, secondExecutedCommand.NewState |> box) aggregateId2
@@ -2968,7 +3135,14 @@ module CommandHandler =
                 let _ = optionallySendAggregateEventsAsync<'A2, 'E2> queueNameA2 messageSenders aggregateId2 eventsA2 secondExecutedCommand.EventId (ids.[1] |> List.last)   
                 
                 return ()
-            }
+              }
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetrySync command)
+            #else
+            executeWithOptimisticLockRetrySync command
+            #endif
     
    
     // todo: this approach is an hack to retrieve again the source deserialized events
@@ -2979,10 +3153,13 @@ module CommandHandler =
         (eventStore: IEventStore<'F>)
         (messageSenders: MessageSenders) =
         logger.LogDebug "runPreExecutedAggregateCommands"
-        result {
+        let run () =
+          result {
+            let aggregateIds = preExecutedAggregateCommands |> List.map (fun c -> c.AggregateId)
             let! storedIds =
                 storeMultipleEvents eventStore messageSenders
                     preExecutedAggregateCommands
+                |> evictIfOptimisticLock aggregateIds
             
             for i in 0 .. (preExecutedAggregateCommands.Length - 1) do
                 AggregateCache3.Instance.Memoize2 (storedIds.[i] |> List.last, preExecutedAggregateCommands.[i].NewState |> box) preExecutedAggregateCommands.[i].AggregateId
@@ -3031,7 +3208,13 @@ module CommandHandler =
                     |> ignore
                     
             return ()
-        }
+          }
+        #if USING_MAILBOXPROCESSOR
+        let targets = preExecutedAggregateCommands |> List.map (fun c -> (c.StorageName, c.AggregateId))
+        MailBoxProcessors.postToMultipleProcessorsSync targets run
+        #else
+        run ()
+        #endif
 
     let inline runPreExecutedAggregateCommandsAsync<'F>
         (preExecutedAggregateCommands: List<PreExecutedAggregateCommand<_,'F>>)
@@ -3040,10 +3223,13 @@ module CommandHandler =
         (ct: Option<CancellationToken>)
         =
         logger.LogDebug "runPreExecutedAggregateCommandsAsync"
-        taskResult {
+        let run () =
+          taskResult {
+            let aggregateIds = preExecutedAggregateCommands |> List.map (fun c -> c.AggregateId)
             let! storedIds =
                 storeMultipleEventsAsync eventStore messageSenders
                     ct preExecutedAggregateCommands
+                |> evictIfOptimisticLockAsync aggregateIds
 
             for i in 0..(preExecutedAggregateCommands.Length - 1) do
                 AggregateCache3.Instance.Memoize2 (storedIds.[i] |> List.last, preExecutedAggregateCommands.[i].NewState |> box) preExecutedAggregateCommands.[i].AggregateId
@@ -3102,7 +3288,13 @@ module CommandHandler =
                     |> ignore
                     
             return ()
-        }
+          }
+        #if USING_MAILBOXPROCESSOR
+        let targets = preExecutedAggregateCommands |> List.map (fun c -> (c.StorageName, c.AggregateId))
+        MailBoxProcessors.postToMultipleProcessorsAsync targets run
+        #else
+        run ()
+        #endif
      
     // this one is the same as runPreExecutedAggregateCommands returning the stored ids. Unify them when you decide to do it: no rush
     let inline runPreExecutedAggregateCommands2<'F> 
@@ -3110,10 +3302,14 @@ module CommandHandler =
         (eventStore: IEventStore<'F>)
         (messageSenders: MessageSenders) =
         logger.LogDebug "runPreExecutedAggregateCommands2"
-        result {
+        let mutable storedLastIds : List<int> = []
+        let run () =
+          result {
+            let aggregateIds = preExecutedAggregateCommands |> List.map (fun c -> c.AggregateId)
             let! storedIds =
                 storeMultipleEvents eventStore messageSenders
                     preExecutedAggregateCommands
+                |> evictIfOptimisticLock aggregateIds
             
             for i in 0 ..(preExecutedAggregateCommands.Length - 1) do
                 AggregateCache3.Instance.Memoize2 (storedIds.[i] |> List.last, preExecutedAggregateCommands.[i].NewState |> box) preExecutedAggregateCommands.[i].AggregateId
@@ -3162,8 +3358,19 @@ module CommandHandler =
                 
             let result =
                 storedIds |>> List.last
-            return result    
-        }
+            storedLastIds <- result
+            return ()    
+          }
+        #if USING_MAILBOXPROCESSOR
+        let targets = preExecutedAggregateCommands |> List.map (fun c -> (c.StorageName, c.AggregateId))
+        match MailBoxProcessors.postToMultipleProcessorsSync targets run with
+        | Ok () -> Ok storedLastIds
+        | Error err -> Error err
+        #else
+        match run () with
+        | Ok () -> Ok storedLastIds
+        | Error err -> Error err
+        #endif
      
     // proof of concept: This is a possible way of extend the library to check cross-aggregates invariants (i.e. related to something different than 'A1 and 'A2)
     // note: the crossAggregateConstriant may contains environment related to any other aggregate state (see the example in the tests)
@@ -3222,6 +3429,7 @@ module CommandHandler =
                                 (eventId1, (events1 |>> _.Serialize), 'A1.Version, 'A1.StorageName, aggregateId1)
                                 (eventId2, (events2 |>> _.Serialize), 'A2.Version, 'A2.StorageName, aggregateId2)
                             ]
+                        |> evictIfOptimisticLock [aggregateId1; aggregateId2]
                     
                     AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[1] |> List.last, newState2 |> box) aggregateId2
@@ -3239,7 +3447,13 @@ module CommandHandler =
                     
                     return ()     
                 }
-            commands () 
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif 
 
     [<Obsolete("extended boundaries are handled by member called ...Async2 and ..Async3 ")>]
     let inline runTwoAggregateCommandsCheckingCrossAggregatesConstraintsMd2<'A1, 'E1, 'A2, 'E2, 'F
@@ -3294,6 +3508,7 @@ module CommandHandler =
                                 (eventId1, (events1 |>> _.Serialize), 'A1.Version, 'A1.StorageName, aggregateId1)
                                 (eventId2, (events2 |>> _.Serialize), 'A2.Version, 'A2.StorageName, aggregateId2)
                             ]
+                        |> evictIfOptimisticLock [aggregateId1; aggregateId2]
                     
                     AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[0] |> List.last, newState1 |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (newLastStateIdsList.[1] |> List.last, newState2 |> box) aggregateId2
@@ -3311,7 +3526,13 @@ module CommandHandler =
                     
                     return ()     
                 }
-            commands () 
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2)]
+                (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif 
             
     let inline runTwoAggregateCommands<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
@@ -3510,6 +3731,7 @@ module CommandHandler =
                     let! dbNewStatesEventIds =
                         allPacked
                         |> eventStore.MultiAddAggregateEventsMd md
+                        |> evictIfOptimisticLock (uniqueAggregateIds1 @ uniqueAggregateIds2)
                        
                     let newDbBasedEventIds1 =
                         dbNewStatesEventIds
@@ -3561,7 +3783,14 @@ module CommandHandler =
                        
                     return ()
                 }
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
 
     let inline forceRunTwoNAggregateCommandsMdAsync2<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
@@ -3628,7 +3857,8 @@ module CommandHandler =
                             can be different so there is no need to repeat some aggregateId only to make the passed lists length equals"
 
 
-            taskResult {
+            let commands = fun () ->
+              taskResult {
 
                 let aggregateIdsWithCommands1 =
                     List.zip aggregateIds1 command1
@@ -3737,9 +3967,11 @@ module CommandHandler =
 
                 let! extraContextConstraintsMap =
                     crossAggregatesConstraint ()
+                let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
                 
                 let! dbNewStatesEventIds =
                     eventStore.MultiAddAggregateEventsMdAsync2 (allPacked, md, extraContextConstraintsMap, ct)
+                    |> evictIfOptimisticLockAsync (seq { yield! uniqueAggregateIds1; yield! uniqueAggregateIds2; yield! extraIds })
                     
                 let newDbBasedEventIds1 =
                     dbNewStatesEventIds
@@ -3787,7 +4019,15 @@ module CommandHandler =
                 let _ = optionallySendMultipleAggregateEventsAsync<'A2, 'E2> ('A2.Version + 'A2.StorageName) messageSenders aggregateIdInitEventIdEndEventIdAndEventA2
                     
                 return ()
-            }
+              }
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct commands)
+            #else
+            executeWithOptimisticLockRetryAsync ct commands
+            #endif
 
     let inline forceRunTwoNAggregateCommandsMdAsync3<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
@@ -3854,7 +4094,8 @@ module CommandHandler =
                             can be different so there is no need to repeat some aggregateId only to make the passed lists length equals"
 
 
-            taskResult {
+            let commands = fun () ->
+              taskResult {
 
                 let aggregateIdsWithCommands1 =
                     List.zip aggregateIds1 command1
@@ -3963,9 +4204,11 @@ module CommandHandler =
 
                 let! extraContextConstraintsMap =
                     crossAggregatesConstraint ct 
+                let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
                 
                 let! dbNewStatesEventIds =
                     eventStore.MultiAddAggregateEventsMdAsync2 (allPacked, md, extraContextConstraintsMap, ct)
+                    |> evictIfOptimisticLockAsync (seq { yield! uniqueAggregateIds1; yield! uniqueAggregateIds2; yield! extraIds })
                     
                 let newDbBasedEventIds1 =
                     dbNewStatesEventIds
@@ -4013,7 +4256,15 @@ module CommandHandler =
                 let _ = optionallySendMultipleAggregateEventsAsync<'A2, 'E2> ('A2.Version + 'A2.StorageName) messageSenders aggregateIdInitEventIdEndEventIdAndEventA2
                     
                 return ()
-            }
+              }
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct commands)
+            #else
+            executeWithOptimisticLockRetryAsync ct commands
+            #endif
     let inline forceRunTwoNAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
         and 'A1 : (member Serialize: 'F)
@@ -4185,6 +4436,7 @@ module CommandHandler =
                     let! eventIds =
                         allPacked
                         |> eventStore.MultiAddAggregateEventsMd md
+                        |> evictIfOptimisticLock (aggregateIds1 @ aggregateIds2)
                         
                     let eventIds1' = eventIds |> List.take aggregateIds1.Length
                     let eventIds2' = eventIds |> List.skip aggregateIds1.Length
@@ -4220,7 +4472,14 @@ module CommandHandler =
                         
                     return ()
                 }
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
 
     let inline runTwoNAggregateCommandsMdAsync2<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
@@ -4262,8 +4521,9 @@ module CommandHandler =
                     return Error "aggregateIds2 are not unique"
                 }
             else
-                
-                taskResult {
+                let ctVal = ct |> Option.defaultValue CancellationToken.None
+                let commands = fun () ->
+                  taskResult {
                     let! states1 =
                         aggregateIds1
                         |> List.traverseTaskResultM (fun id -> getAggregateFreshStateAsync<'A1, 'E1, 'F> id eventStore ct)
@@ -4334,9 +4594,11 @@ module CommandHandler =
 
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ()
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
 
                     let! eventIds =
                         eventStore.MultiAddAggregateEventsMdAsync2(allPacked, md, extraContextConstraintsMap, ct')
+                        |> evictIfOptimisticLockAsync (seq { yield! aggregateIds1; yield! aggregateIds2; yield! extraIds })
                         
                     let eventIds1' = eventIds |> List.take aggregateIds1.Length
                     let eventIds2' = eventIds |> List.skip aggregateIds1.Length
@@ -4369,7 +4631,15 @@ module CommandHandler =
                         optionallySendMultipleAggregateEventsAsync<'A2, 'E2> ('A2.Version + 'A2.StorageName) messageSenders  aggregateIdInitialEventIdEndEventIdAndEventsA2
                         
                     return ()
-                }
+                  }
+                #if USING_MAILBOXPROCESSOR
+                let targets =
+                    (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                    @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ctVal commands)
+                #else
+                executeWithOptimisticLockRetryAsync ctVal commands
+                #endif
 
     let inline runTwoNAggregateCommandsMdAsync3<'A1, 'E1, 'A2, 'E2, 'F
         when 'A1 : (member Id: Guid)
@@ -4411,8 +4681,9 @@ module CommandHandler =
                     return Error "aggregateIds2 are not unique"
                 }
             else
-                
-                taskResult {
+                let ctVal = ct |> Option.defaultValue CancellationToken.None
+                let commands = fun () ->
+                  taskResult {
                     let! states1 =
                         aggregateIds1
                         |> List.traverseTaskResultM (fun id -> getAggregateFreshStateAsync<'A1, 'E1, 'F> id eventStore ct)
@@ -4483,9 +4754,11 @@ module CommandHandler =
 
                     let! extraContextConstraintsMap =
                         crossAggregatesConstraint ct'
+                    let extraIds = extraContextConstraintsMap |> Map.keys |> Seq.map fst
 
                     let! eventIds =
                         eventStore.MultiAddAggregateEventsMdAsync2(allPacked, md, extraContextConstraintsMap, ct')
+                        |> evictIfOptimisticLockAsync (seq { yield! aggregateIds1; yield! aggregateIds2; yield! extraIds })
                         
                     let eventIds1' = eventIds |> List.take aggregateIds1.Length
                     let eventIds2' = eventIds |> List.skip aggregateIds1.Length
@@ -4518,7 +4791,15 @@ module CommandHandler =
                         optionallySendMultipleAggregateEventsAsync<'A2, 'E2> ('A2.Version + 'A2.StorageName) messageSenders  aggregateIdInitialEventIdEndEventIdAndEventsA2
                         
                     return ()
-                }
+                  }
+                #if USING_MAILBOXPROCESSOR
+                let targets =
+                    (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                    @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ctVal commands)
+                #else
+                executeWithOptimisticLockRetryAsync ctVal commands
+                #endif
 
 
     let inline runTwoNAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'F
@@ -4783,6 +5064,7 @@ module CommandHandler =
                         
                         allPacked
                         |> eventStore.MultiAddAggregateEventsMd md
+                        |> evictIfOptimisticLock (uniqueAggregateIds1 @ uniqueAggregateIds2 @ uniqueAggregateIds3)
                     
                     let newDbBasedEventIds1 =
                         dbEventIds
@@ -4863,7 +5145,15 @@ module CommandHandler =
                         return ()
                 }
         
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                @ (aggregateIds3 |> List.map (fun x -> ('A3.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
                 
     let inline forceRunThreeNAggregateCommandsMdAsync2<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -5082,6 +5372,7 @@ module CommandHandler =
                         let allPacked = packParametersForDb1 @ packParametersForDb2 @ packParametersForDb3
 
                         eventStore.MultiAddAggregateEventsMdAsync2 (allPacked, md, extraContextConstraintsMap, ct)
+                        |> evictIfOptimisticLockAsync (seq { yield! uniqueAggregateIds1; yield! uniqueAggregateIds2; yield! uniqueAggregateIds3; yield! (extraContextConstraintsMap |> Map.keys |> Seq.map fst) })
 
                     let newDbBasedEventIds1 =
                         dbEventIds
@@ -5156,7 +5447,15 @@ module CommandHandler =
                         return ()
                 }
         
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                @ (aggregateIds3 |> List.map (fun x -> ('A3.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct commands)
+            #else
+            executeWithOptimisticLockRetryAsync ct commands
+            #endif
 
     let inline forceRunThreeNAggregateCommandsMdAsync3<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -5375,6 +5674,7 @@ module CommandHandler =
                         let allPacked = packParametersForDb1 @ packParametersForDb2 @ packParametersForDb3
 
                         eventStore.MultiAddAggregateEventsMdAsync2 (allPacked, md, extraContextConstraintsMap, ct)
+                        |> evictIfOptimisticLockAsync (seq { yield! uniqueAggregateIds1; yield! uniqueAggregateIds2; yield! uniqueAggregateIds3; yield! (extraContextConstraintsMap |> Map.keys |> Seq.map fst) })
 
                     let newDbBasedEventIds1 =
                         dbEventIds
@@ -5449,7 +5749,15 @@ module CommandHandler =
                         return ()
                 }
         
-            commands ()
+            #if USING_MAILBOXPROCESSOR
+            let targets =
+                (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                @ (aggregateIds3 |> List.map (fun x -> ('A3.StorageName, x)))
+            MailBoxProcessors.postToMultipleProcessorsAsync targets (fun () -> executeWithOptimisticLockRetryAsync ct commands)
+            #else
+            executeWithOptimisticLockRetryAsync ct commands
+            #endif
 
     let inline forceRunThreeNAggregateCommandsMdAsync<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -5684,6 +5992,7 @@ module CommandHandler =
                         let! eventIds =
                             allPacked
                             |> eventStore.MultiAddAggregateEventsMd md
+                            |> evictIfOptimisticLock (aggregateIds1 @ aggregateIds2 @ aggregateIds3)
                         let eventIds1' = eventIds |> List.take aggregateIds1.Length
                         let eventIds2' = eventIds |> List.skip aggregateIds1.Length |> List.take aggregateIds2.Length
                         let eventIds3' = eventIds |> List.skip (aggregateIds1.Length + aggregateIds2.Length)
@@ -5725,7 +6034,15 @@ module CommandHandler =
 
                         return ()
                     }
-                commands ()
+                #if USING_MAILBOXPROCESSOR
+                let targets =
+                    (aggregateIds1 |> List.map (fun x -> ('A1.StorageName, x)))
+                    @ (aggregateIds2 |> List.map (fun x -> ('A2.StorageName, x)))
+                    @ (aggregateIds3 |> List.map (fun x -> ('A3.StorageName, x)))
+                MailBoxProcessors.postToMultipleProcessorsSync targets (fun () -> executeWithOptimisticLockRetrySync commands)
+                #else
+                executeWithOptimisticLockRetrySync commands
+                #endif
     let inline runThreeNAggregateCommands<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
         and 'A1 : (member Serialize: 'F)
@@ -5801,7 +6118,8 @@ module CommandHandler =
         (command3: AggregateCommand<'A3, 'E3>)
         =
             logger.LogDebug "runThreeAggregateCommandsMd"
-            result
+            let commands = fun () ->
+              result
                 {
                     let! a1ExecutedCommand =  preExecuteAggregateCommandMd<'A1, 'E1, 'F> aggregateId1 eventStore messageSenders metadata command1
                     let! a2ExecutedCommand = preExecuteAggregateCommandMd<'A2, 'E2, 'F> aggregateId2 eventStore messageSenders metadata command2
@@ -5811,6 +6129,7 @@ module CommandHandler =
                             [a1ExecutedCommand
                              a2ExecutedCommand
                              a3ExecutedCommand]
+                        |> evictIfOptimisticLock [aggregateId1; aggregateId2; aggregateId3]
                     
                     AggregateCache3.Instance.Memoize2 (ids.[0] |> List.last, a1ExecutedCommand.NewState |> box) aggregateId1
                     AggregateCache3.Instance.Memoize2 (ids.[1] |> List.last, a2ExecutedCommand.NewState |> box) aggregateId2
@@ -5839,6 +6158,13 @@ module CommandHandler =
                     
                     return ()
                 }
+            #if USING_MAILBOXPROCESSOR
+            MailBoxProcessors.postToMultipleProcessorsSync
+                [('A1.StorageName, aggregateId1); ('A2.StorageName, aggregateId2); ('A3.StorageName, aggregateId3)]
+                (fun () -> executeWithOptimisticLockRetrySync commands)
+            #else
+            executeWithOptimisticLockRetrySync commands
+            #endif
             
     let inline runThreeAggregateCommands<'A1, 'E1, 'A2, 'E2, 'A3, 'E3, 'F
         when 'A1 : (member Id: Guid)
@@ -6100,6 +6426,7 @@ module CommandHandler =
                 let! lastAggregateEventId = 
                     eventStore.TryGetLastAggregateEventId 'A.Version 'A.StorageName aggregateId
                     |> Result.ofOption (sprintf "GDPRResetSnapshotsAndEventsOfAnAggregate %s - %s" 'A.StorageName 'A.Version)
+                AggregateCache3.Instance.Clean aggregateId
                 let _ = AggregateCache3.Instance.Memoize2 (lastAggregateEventId, emptyGDPRState |> box) aggregateId
                 return () }
     #if USING_MAILBOXPROCESSOR
