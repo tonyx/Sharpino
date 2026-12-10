@@ -65,7 +65,12 @@ ALTER TABLE ONLY public.aggregate_events{Version}{AggregateStorageName}
 ALTER TABLE ONLY public.aggregate_events{Version}{AggregateStorageName}
     ADD CONSTRAINT aggregate_events{Version}_fk  FOREIGN KEY (event_id) REFERENCES public.events{Version}{AggregateStorageName} (id) MATCH FULL ON DELETE CASCADE;
 
-create index ix{Version}_events{AggregateStorageName}_id on public.events{Version}{AggregateStorageName}(aggregate_id);
+-- this is deprecated as we prefer indexing both aggregate_id and id
+-- create index ix{Version}_events{AggregateStorageName}_id on public.events{Version}{AggregateStorageName}(aggregate_id);
+
+-- this is correct 
+create index ix{Version}_events{AggregateStorageName}_id on public.events{Version}{AggregateStorageName}(aggregate_id, id);
+
 create index ix{Version}_events{AggregateStorageName}_correlation_id on public.events{Version}{AggregateStorageName}(correlation_id) where correlation_id is not null;
 create index ix{Version}_events{AggregateStorageName}_causation_id on public.events{Version}{AggregateStorageName}(causation_id) where causation_id is not null;
 create index ix{Version}_aggregate_events{AggregateStorageName}_id on public.aggregate_events{Version}{AggregateStorageName}(aggregate_id);
