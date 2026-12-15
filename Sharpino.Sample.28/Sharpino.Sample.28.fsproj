@@ -30,9 +30,11 @@
   <ItemGroup>
     <Compile Include="Commons.fs"/>
     <Compile Include="Domain/Todo/Todo.fs"/>
+    <Compile Include="Domain/User/User.fs"/>
+    <Compile Include="Infrastructure/TodoPersistence.fs"/>
+    <Compile Include="Infrastructure/UserPersistence.fs"/>
     <Compile Include="Domain/Todo/Events.fs"/>
     <Compile Include="Domain/Todo/Commands.fs"/>
-    <Compile Include="Domain/User/User.fs"/>
     <Compile Include="Domain/User/Events.fs"/>
     <Compile Include="Domain/User/Commands.fs"/>
     <Compile Include="Details.fs"/>
