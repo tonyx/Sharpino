@@ -224,6 +224,7 @@ type OrderController(resolver: ShardResolver, messageSenders: MessageSenders) =
 A heartfelt thank you to  [Jetbrains](https://www.jetbrains.com) who have generously provided free licenses to support this project.
 
 ## News/Updates
+- The example 28 introduces a separate Infrastructure folder for non domain logic of aggregates, leaving the pure logic in the domain folder. 
 - Version 7.0.6: Built in Cache invalidation/retry after optimistic lock failure. Mailbox processor generalized to multiple stream commands. 
 - Version 7.0.5: Update dependencies (including Npgsql 11.0.0). Optimized sanitization to avoid some redundant operations. See section 3.2 in [MIGRATION_HOWTO.md](MIGRATION_HOWTO.md).
 - Version 7.0.4: Introduced net11.0 support with slight change for Cache refresh tasks.
