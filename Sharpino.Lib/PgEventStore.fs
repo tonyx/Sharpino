@@ -49,18 +49,13 @@ module PgStorage =
     [<Obsolete("This method is deprecated and will be removed in a future version. Please config log on appsettings.json")>]
     let setLogger (newLogger: ILogger) = ()
 
-    type PgEventStore(readConnection: string, writeConnection: string, readAsText: RowReader -> (string -> string)) =
-        let logger =
-            builder.Services.BuildServiceProvider().GetRequiredService<ILogger<PgEventStore>>()
-
-        new(readConnection: string, writeConnection: string) =
-            PgEventStore(readConnection, writeConnection, readAsText)
-
-        new(connection: string, readAsText: RowReader -> (string -> string)) =
-            PgEventStore(connection, connection, readAsText)
-
-        new(connection: string) =
-            PgEventStore(connection, connection)
+    type PgEventStoreBase<'F>(
+        readConnection: string,
+        writeConnection: string,
+        readFormat: RowReader -> (string -> 'F),
+        sqlFormat: 'F -> SqlValue,
+        logger: ILogger
+    ) =
 
         member this.ReadConnection = readConnection
         member this.WriteConnection = writeConnection
@@ -192,11 +187,11 @@ module PgStorage =
                 aggregateVersion: Version,
                 aggregatename: Name,
                 secondAggregateId: AggregateId,
-                json: string,
+                json: 'F,
                 version: Version,
                 name: Name,
                 md: Metadata,
-                events: List<string>,
+                events: List<'F>,
                 ?ct: CancellationToken
             ) =
             logger.LogDebug "SetInitialAggregateStateAndAddAggregateEventsMdAsync"
@@ -230,7 +225,7 @@ module PgStorage =
                 use transaction = conn.BeginTransaction()
 
                 let! distanceFromLatestSnapshot =
-                    (this :> IEventStore<string>)
+                    (this :> IEventStore<'F>)
                         .GetDistanceFromLatestSnapshotAsync(version, name, secondAggregateId, cts.Token)
 
                 let index = (distanceFromLatestSnapshot + 1) % distanceBetweenSnapshots
@@ -304,9 +299,9 @@ module PgStorage =
                 aggregateId: AggregateId,
                 aggregateVersion: Version,
                 aggregatename: Name,
-                json: string,
+                json: 'F,
                 md: Metadata,
-                events: List<EventId * List<string> * Version * Name * AggregateId>,
+                events: List<EventId * List<'F> * Version * Name * AggregateId>,
                 ?ct: CancellationToken
             ) =
             logger.LogDebug "SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync"
@@ -405,15 +400,15 @@ module PgStorage =
                 return Ok (idLists |> Seq.toList)
             }
 
-        interface IEventStore<string> with
+        interface IEventStore<'F> with
             member this.SetInitialAggregateStateAndMultiAddAggregateEventsMdAsync
                 (
                     aggregateId: AggregateId,
                     aggregateVersion: Version,
                     aggregatename: Name,
-                    json: string,
+                    json: 'F,
                     md: Metadata,
-                    events: List<EventId * List<string> * Version * Name * AggregateId>,
+                    events: List<EventId * List<'F> * Version * Name * AggregateId>,
                     ?ct: CancellationToken
                 ) =
                 let ct = defaultArg ct (new CancellationTokenSource(eventStoreTimeout)).Token
@@ -435,11 +430,11 @@ module PgStorage =
                     aggregateVersion: Version,
                     aggregatename: Name,
                     secondAggregateId: AggregateId,
-                    json: string,
+                    json: 'F,
                     version: Version,
                     name: Name,
                     md: Metadata,
-                    events: List<string>,
+                    events: List<'F>,
                     ?ct: CancellationToken
                 ) =
                 let ct = defaultArg ct (new CancellationTokenSource(eventStoreTimeout)).Token
@@ -495,7 +490,7 @@ module PgStorage =
 
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
-                            let event = reader.GetFieldValue<string>(1)
+                            let event = reader.GetFieldValue<'F>(1)
                             results.Add(eventId, event)
 
                         return results |> Seq.toList |> Ok
@@ -543,7 +538,7 @@ module PgStorage =
 
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
-                            let eventJson = reader.GetFieldValue<string>(1)
+                            let eventJson = reader.GetFieldValue<'F>(1)
                             results.Add(eventId, eventJson)
 
                         return results |> Seq.toList |> Ok
@@ -559,7 +554,7 @@ module PgStorage =
                     name: Name,
                     eventId: EventId,
                     aggregateId: System.Guid,
-                    napshot: string,
+                    napshot: 'F,
                     ?ct: CancellationToken
                 ) =
                 logger.LogDebug(sprintf "SnapshotAndMarkDeletedAsync %s %s %A" version name aggregateId)
@@ -577,7 +572,7 @@ module PgStorage =
                             name
 
                     let! lastEventId =
-                        (this :> IEventStore<string>).TryGetLastAggregateEventIdAsync(version, name, aggregateId, cts.Token)
+                        (this :> IEventStore<'F>).TryGetLastAggregateEventIdAsync(version, name, aggregateId, cts.Token)
 
                     use conn = new NpgsqlConnection(writeConnection)
                     do! conn.OpenAsync(cts.Token).ConfigureAwait(false)
@@ -604,7 +599,7 @@ module PgStorage =
                 }
 
             member this.MultiAddAggregateEventsMdAsync
-                (arg: List<EventId * List<Json> * Version * Name * AggregateId>, md: Metadata, ?ct: CancellationToken)
+                (arg: List<EventId * List<'F> * Version * Name * AggregateId>, md: Metadata, ?ct: CancellationToken)
                 =
                 logger.LogDebug(sprintf "MultiAddAggregateEventsMdAsync %A" arg)
 
@@ -691,7 +686,7 @@ module PgStorage =
                 }
 
             member this.MultiAddAggregateEventsMdAsync2
-                (arg: List<EventId * List<Json> * Version * Name * AggregateId>, md: Metadata, extraConstraints: Map<AggregateId * string, EventId>, ?ct: CancellationToken)
+                (arg: List<EventId * List<'F> * Version * Name * AggregateId>, md: Metadata, extraConstraints: Map<AggregateId * string, EventId>, ?ct: CancellationToken)
                 =
                 logger.LogDebug(sprintf "MultiAddAggregateEventsMdAsync2 %A" arg)
 
@@ -799,10 +794,10 @@ module PgStorage =
                     name: Name,
                     aggregateId: System.Guid,
                     md: Metadata,
-                    events: List<string>,
+                    events: List<'F>,
                     ?ct: CancellationToken
                 ) : Task<Result<List<int>, string>> =
-                (this :> IEventStore<string>).AddAggregateEventsMdAsync(eventId, version, name, aggregateId, md, events, Some (Guid.NewGuid()), None, ?ct = ct)
+                (this :> IEventStore<'F>).AddAggregateEventsMdAsync(eventId, version, name, aggregateId, md, events, Some (Guid.NewGuid()), None, ?ct = ct)
 
             member this.AddAggregateEventsMdAsync
                 (
@@ -811,7 +806,7 @@ module PgStorage =
                     name: Name,
                     aggregateId: System.Guid,
                     md: Metadata,
-                    events: List<string>,
+                    events: List<'F>,
                     correlationId: Option<Guid>,
                     causationId: Option<Guid>,
                     ?ct: CancellationToken
@@ -888,11 +883,11 @@ module PgStorage =
                     name: Name,
                     aggregateId: System.Guid,
                     md: Metadata,
-                    events: List<string>,
+                    events: List<'F>,
                     extraConstraints:Map<System.Guid * string, EventId>,
                     ?ct: CancellationToken
                 ) : Task<Result<List<int>, string>> =
-                (this :> IEventStore<string>).AddAggregateEventsMdAsync2(eventId, version, name, aggregateId, md, events, extraConstraints, Some (Guid.NewGuid()), None, ?ct = ct)
+                (this :> IEventStore<'F>).AddAggregateEventsMdAsync2(eventId, version, name, aggregateId, md, events, extraConstraints, Some (Guid.NewGuid()), None, ?ct = ct)
 
             member this.AddAggregateEventsMdAsync2
                 (
@@ -901,7 +896,7 @@ module PgStorage =
                     name: Name,
                     aggregateId: System.Guid,
                     md: Metadata,
-                    events: List<string>,
+                    events: List<'F>,
                     extraConstraints:Map<System.Guid * string, EventId>,
                     correlationId: Option<Guid>,
                     causationId: Option<Guid>,
@@ -987,7 +982,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.execute (fun read ->
-                                    (read.int "id", read.int "event_id", readAsText read "snapshot"))
+                                    (read.int "id", read.int "event_id", readFormat read "snapshot"))
                                 |> Seq.tryHead
                         },
                         eventStoreTimeout
@@ -1023,7 +1018,7 @@ module PgStorage =
                         if hasRows then
                             let id = reader.GetInt32(0)
                             let eventId = reader.GetInt32(1)
-                            let snapshot = reader.GetString(2)
+                            let snapshot = reader.GetFieldValue<'F>(2)
                             return Some(id, eventId, snapshot)
                         else
                             return None
@@ -1190,7 +1185,7 @@ module PgStorage =
                                 |> Sql.parameters [ "id", Sql.int id ]
                                 |> Sql.execute (fun read ->
                                     { Id = read.int "id"
-                                      JsonEvent = readAsText read "event"
+                                      JsonEvent = readFormat read "event"
                                       CorrelationId = read.uuidOrNone "correlation_id"
                                       CausationId = read.uuidOrNone "causation_id"
                                       Timestamp = read.dateTime "timestamp" })
@@ -1226,7 +1221,7 @@ module PgStorage =
 
                         if hasRow then
                             let evId = reader.GetInt32(0)
-                            let evJson = reader.GetFieldValue<string>(1)
+                            let evJson = reader.GetFieldValue<'F>(1)
                             let corrId = if reader.IsDBNull(2) then None else Some(reader.GetGuid(2))
                             let causId = if reader.IsDBNull(3) then None else Some(reader.GetGuid(3))
                             let ts = reader.GetDateTime(4)
@@ -1245,7 +1240,7 @@ module PgStorage =
                 }
 
             member this.AddEventsMd eventId version name metadata events =
-                (this :> IEventStore<string>).AddEventsWithCausalityMd eventId version name metadata events (Some (Guid.NewGuid())) None
+                (this :> IEventStore<'F>).AddEventsWithCausalityMd eventId version name metadata events (Some (Guid.NewGuid())) None
 
             member this.AddEventsWithCausalityMd eventId version name metadata events correlationId causationId =
                 logger.LogDebug(sprintf "AddEventsWithCausalityMd %s %s %A %s" version name events metadata)
@@ -1263,7 +1258,7 @@ module PgStorage =
 
                         Async.RunSynchronously(
                             async {
-                                let lastEventId = (this :> IEventStore<string>).TryGetLastEventId version name
+                                let lastEventId = (this :> IEventStore<'F>).TryGetLastEventId version name
 
                                 let result =
                                     if
@@ -1309,7 +1304,7 @@ module PgStorage =
                     Error ex.Message
 
             member this.AddEventsMdAsync(eventId, version, name, metadata, events, ?ct) =
-                (this :> IEventStore<string>).AddEventsMdAsync(eventId, version, name, metadata, events, Some (Guid.NewGuid()), None, ?ct = ct)
+                (this :> IEventStore<'F>).AddEventsMdAsync(eventId, version, name, metadata, events, Some (Guid.NewGuid()), None, ?ct = ct)
 
             member this.AddEventsMdAsync(eventId, version, name, metadata, events, correlationId, causationId, ?ct) =
                 task {
@@ -1328,7 +1323,7 @@ module PgStorage =
                         use transaction = conn.BeginTransaction()
 
                         let! lastEventId =
-                            (this :> IEventStore<string>).TryGetLastEventIdAsync(version, name, cts.Token)
+                            (this :> IEventStore<'F>).TryGetLastEventIdAsync(version, name, cts.Token)
 
                         if
                             (lastEventId.IsNone && eventId = 0)
@@ -1360,7 +1355,7 @@ module PgStorage =
                         return Error ex.Message
                 }
 
-            member this.MultiAddEventsMd md (arg: List<EventId * List<Json> * Version * Name>) =
+            member this.MultiAddEventsMd md (arg: List<EventId * List<'F> * Version * Name>) =
                 logger.LogDebug(sprintf "MultiAddEventsMd %A %s" arg md)
 
                 let result =
@@ -1374,7 +1369,7 @@ module PgStorage =
                                 let lastEventIdsPerContext =
                                     arg
                                     |>> (fun (eventId, _, version, name) ->
-                                        (eventId, (this :> IEventStore<string>).TryGetLastEventId version name))
+                                        (eventId, (this :> IEventStore<'F>).TryGetLastEventId version name))
 
                                 let checkIds =
                                     lastEventIdsPerContext
@@ -1461,7 +1456,7 @@ module PgStorage =
                                         |> Sql.connect
                                         |> Sql.query query
                                         |> Sql.parameters [ "id", Sql.int id ]
-                                        |> Sql.execute (fun read -> (read.int "id", readAsText read "event"))
+                                        |> Sql.execute (fun read -> (read.int "id", readFormat read "event"))
                                         |> Seq.toList
                                         |> Ok
                                     with _ as ex ->
@@ -1499,7 +1494,7 @@ module PgStorage =
 
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
-                            let eventJson = reader.GetFieldValue<string>(1)
+                            let eventJson = reader.GetFieldValue<'F>(1)
                             results.Add(eventId, eventJson)
 
                         return results |> Seq.toList |> Ok
@@ -1508,7 +1503,7 @@ module PgStorage =
                         return Error ex.Message
                 }
 
-            member this.SetSnapshot version (id: int, snapshot: Json) name =
+            member this.SetSnapshot version (id: int, snapshot: 'F) name =
                 logger.LogDebug(sprintf "SetSnapshot %s %A %s" version id name)
 
                 let command =
@@ -1517,7 +1512,7 @@ module PgStorage =
                         version
                         name
 
-                let tryEvent = ((this :> IEventStore<string>).TryGetEvent version id name)
+                let tryEvent = ((this :> IEventStore<'F>).TryGetEvent version id name)
 
                 match tryEvent with
                 | None -> Error(sprintf "event %d not found" id)
@@ -1531,7 +1526,7 @@ module PgStorage =
                                     |> Sql.executeTransaction
                                         [ command,
                                           [ [ ("@event_id", Sql.int event.Id)
-                                              ("snapshot", sqlJson snapshot)
+                                              ("snapshot", sqlFormat snapshot)
                                               ("timestamp", Sql.timestamp event.Timestamp) ] ] ]
                             },
                             eventStoreTimeout
@@ -1624,7 +1619,7 @@ module PgStorage =
                                             |> Sql.executeTransaction
                                                 [ insertSnapshot,
                                                   [ [ ("@aggregate_id", Sql.uuid aggregateId)
-                                                      ("snapshot", sqlJson json)
+                                                      ("snapshot", sqlFormat json)
                                                       ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ]
                                                   firstEmptyAggregateEvent,
                                                   [ [ ("@aggregate_id", Sql.uuid aggregateId) ] ] ]
@@ -1646,7 +1641,7 @@ module PgStorage =
                     logger.LogError(sprintf "SetInitialAggregateState. An error occurred: %A" ex.Message)
                     Error ex.Message
 
-            member this.SetInitialAggregateStatesAsync(version, name, idsAndSnapshots: (AggregateId * string)[], ?ct) =
+            member this.SetInitialAggregateStatesAsync(version, name, idsAndSnapshots: (AggregateId * 'F)[], ?ct) =
                 let insertSnapshotCmd =
                     sprintf
                         "INSERT INTO snapshots%s%s (aggregate_id, snapshot, timestamp) VALUES (@aggregate_id, @snapshot, @timestamp)"
@@ -1724,7 +1719,7 @@ module PgStorage =
                                             [ insertSnapshot,
                                               [ for (aggregateId, json) in idsAndSnapshots do
                                                     [ ("@aggregate_id", Sql.uuid aggregateId)
-                                                      ("snapshot", sqlJson json)
+                                                      ("snapshot", sqlFormat json)
                                                       ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ]
                                               firstEmptyAggregateEvent,
                                               [ for (aggregateId, _) in idsAndSnapshots do
@@ -1781,7 +1776,7 @@ module PgStorage =
                         Async.RunSynchronously(
                             async {
                                 let lastEventId =
-                                    (this :> IEventStore<string>).TryGetLastEventId contextVersion contextName
+                                    (this :> IEventStore<'F>).TryGetLastEventId contextVersion contextName
 
                                 let result =
                                     if
@@ -1804,7 +1799,7 @@ module PgStorage =
                                                 |> Sql.executeTransaction
                                                     [ insertSnapshot,
                                                       [ [ ("@aggregate_id", Sql.uuid aggregateId)
-                                                          ("snapshot", sqlJson initInstance)
+                                                          ("snapshot", sqlFormat initInstance)
                                                           ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ]
                                                       insertFirstEmptyAggregateEvent,
                                                       [ [ ("@aggregate_id", Sql.uuid aggregateId) ] ] ]
@@ -1919,7 +1914,7 @@ module PgStorage =
                                             |> Sql.executeTransaction
                                                 [ insertSnapshot,
                                                     [ [ ("@aggregate_id", Sql.uuid aggregateId)
-                                                        ("snapshot", sqlJson json)
+                                                        ("snapshot", sqlFormat json)
                                                         ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ]
                                                     insertFirstEmptyAggregateEvent,
                                                     [ [ ("@aggregate_id", Sql.uuid aggregateId) ] ] ]
@@ -2029,7 +2024,7 @@ module PgStorage =
                                             |> Sql.executeTransaction
                                                 [ insertSnapshot,
                                                     [ [ ("@aggregate_id", Sql.uuid aggregateId)
-                                                        ("snapshot", sqlJson jsonSnapshot)
+                                                        ("snapshot", sqlFormat jsonSnapshot)
                                                         ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ]
                                                     insertFirstEmptyAggregateEvent,
                                                     [ [ ("@aggregate_id", Sql.uuid aggregateId) ] ] ]
@@ -2063,7 +2058,7 @@ module PgStorage =
 
                     Error ex.Message
 
-            member this.SetAggregateSnapshot version (aggregateId: AggregateId, eventId: int, snapshot: Json) name =
+            member this.SetAggregateSnapshot version (aggregateId: AggregateId, eventId: int, snapshot: 'F) name =
                 logger.LogDebug "SetAggregateSnapshot"
 
                 let command =
@@ -2072,7 +2067,7 @@ module PgStorage =
                         version
                         name
 
-                let tryEvent = ((this :> IEventStore<string>).TryGetEvent version eventId name)
+                let tryEvent = ((this :> IEventStore<'F>).TryGetEvent version eventId name)
 
                 match (tryEvent, eventId) with
                 | (None, x) when x <> 0 -> Error(sprintf "event %d not found" eventId)
@@ -2087,7 +2082,7 @@ module PgStorage =
                                         [ command,
                                           [ [ ("@aggregate_id", Sql.uuid aggregateId)
                                               ("@event_id", Sql.int event.Id)
-                                              ("snapshot", sqlJson snapshot)
+                                              ("snapshot", sqlFormat snapshot)
                                               ("timestamp", Sql.timestamp event.Timestamp) ] ] ]
                             },
                             eventStoreTimeout
@@ -2113,7 +2108,7 @@ module PgStorage =
                                     |> Sql.executeTransaction
                                         [ command,
                                           [ [ ("@aggregate_id", Sql.uuid aggregateId)
-                                              ("snapshot", sqlJson snapshot)
+                                              ("snapshot", sqlFormat snapshot)
                                               ("timestamp", Sql.timestamptz System.DateTime.UtcNow) ] ] ]
                             },
                             eventStoreTimeout
@@ -2124,7 +2119,7 @@ module PgStorage =
                         logger.LogError(sprintf "SetAggregateSnapshot. An error occurred: %A" ex.Message)
                         ex.Message |> Error
                 | _ ->
-                    $"SetAggregateSnapshot: an impossible error occurred. AggregateId {aggregateId}, snapshot: {snapshot.Substring(13)}, name: {name}"
+                    $"SetAggregateSnapshot: an impossible error occurred. AggregateId {aggregateId}, snapshot: %A{snapshot}, name: {name}"
                     |> Error
 
             member this.GetEventsInATimeInterval version name dateFrom dateTo =
@@ -2144,7 +2139,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.parameters [ "dateFrom", Sql.timestamp dateFrom; "dateTo", Sql.timestamp dateTo ]
-                                |> Sql.execute (fun read -> (read.int "id", readAsText read "event"))
+                                |> Sql.execute (fun read -> (read.int "id", readFormat read "event"))
                                 |> Seq.toList
                         },
                         eventStoreTimeout
@@ -2182,7 +2177,7 @@ module PgStorage =
 
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
-                            let eventJson = reader.GetFieldValue<string>(1)
+                            let eventJson = reader.GetFieldValue<'F>(1)
                             results.Add((eventId, eventJson))
 
                         return results |> Seq.toList |> Ok
@@ -2221,7 +2216,7 @@ module PgStorage =
                                     [ "aggregateId", Sql.uuid aggregateId
                                       "dateFrom", Sql.timestamp dateFrom
                                       "dateTo", Sql.timestamp dateTo ]
-                                |> Sql.execute (fun read -> (read.int "id", readAsText read "event"))
+                                |> Sql.execute (fun read -> (read.int "id", readFormat read "event"))
                                 |> Seq.toList
                         },
                         eventStoreTimeout
@@ -2256,7 +2251,7 @@ module PgStorage =
                                       "dateFrom", Sql.timestamp dateFrom
                                       "dateTo", Sql.timestamp dateTo ]
                                 |> Sql.execute (fun read ->
-                                    (read.int "id", read.uuid "aggregate_id", readAsText read "event"))
+                                    (read.int "id", read.uuid "aggregate_id", readFormat read "event"))
                                 |> Seq.toList
                         },
                         eventStoreTimeout
@@ -2303,7 +2298,7 @@ module PgStorage =
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
                             let aggregateId = reader.GetGuid(1)
-                            let eventJson = reader.GetFieldValue<string>(2)
+                            let eventJson = reader.GetFieldValue<'F>(2)
                             results.Add(eventId, aggregateId, eventJson)
 
                         return results |> Seq.toList |> Ok
@@ -2337,7 +2332,7 @@ module PgStorage =
                                     (read.int "id",
                                      read.uuid "aggregate_id",
                                      read.dateTime "timestamp",
-                                     readAsText read "snapshot"))
+                                     readFormat read "snapshot"))
                                 |> Seq.toList
                         },
                         eventStoreTimeout
@@ -2377,7 +2372,7 @@ module PgStorage =
                     while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                         let eventId = reader.GetInt32(0)
                         let aggregateId = reader.GetGuid(1)
-                        let eventJson = reader.GetFieldValue<string>(2)
+                        let eventJson = reader.GetFieldValue<'F>(2)
                         results.Add(eventId, aggregateId, eventJson)
 
                     return results |> Ok
@@ -2402,7 +2397,7 @@ module PgStorage =
                                     |> Sql.query query
                                     |> Sql.parameters
                                         [ "dateFrom", Sql.timestamp dateFrom; "dateTo", Sql.timestamp dateTo ]
-                                    |> Sql.execute (fun read -> (read.int "id", readAsText read "event"))
+                                    |> Sql.execute (fun read -> (read.int "id", readFormat read "event"))
                                     |> Seq.toList
                             },
                             eventStoreTimeout
@@ -2452,7 +2447,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.parameters [ "aggregateId", Sql.uuid aggregateId ]
-                                |> Sql.execute (fun read -> (read.int "id", readAsText read "snapshot"))
+                                |> Sql.execute (fun read -> (read.int "id", readFormat read "snapshot"))
                                 |> Seq.tryHead
                                 |> Result.ofOption "snapshot not found"
                         },
@@ -2487,7 +2482,7 @@ module PgStorage =
 
                         if hasRow then
                             let id = reader.GetInt32(0)
-                            let snapshotJson = reader.GetFieldValue<string>(1)
+                            let snapshotJson = reader.GetFieldValue<'F>(1)
                             return Ok(id, snapshotJson)
                         else
                             return Error "snapshot not found"
@@ -2510,7 +2505,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.parameters [ "id", Sql.int id ]
-                                |> Sql.execute (fun read -> (read.int "event_id", readAsText read "snapshot"))
+                                |> Sql.execute (fun read -> (read.int "event_id", readFormat read "snapshot"))
                                 |> Seq.tryHead
                         },
                         eventStoreTimeout
@@ -2533,7 +2528,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.parameters [ "id", Sql.int id ]
-                                |> Sql.execute (fun read -> (read.intOrNone "event_id", readAsText read "snapshot"))
+                                |> Sql.execute (fun read -> (read.intOrNone "event_id", readFormat read "snapshot"))
                                 |> Seq.tryHead
                         },
                         eventStoreTimeout
@@ -2560,7 +2555,7 @@ module PgStorage =
                                 |> Sql.query query
                                 |> Sql.parameters [ "aggregateId", Sql.uuid aggregateId ]
                                 |> Sql.execute (fun read ->
-                                    (read.intOrNone "event_id", readAsText read "snapshot", read.bool "is_deleted"))
+                                    (read.intOrNone "event_id", readFormat read "snapshot", read.bool "is_deleted"))
                                 |> Seq.tryHead
 
                             match result with
@@ -2608,7 +2603,7 @@ module PgStorage =
                                     Some(reader.GetInt32(0))
 
                             let isDeleted = reader.GetBoolean(1)
-                            let snapshotJson = reader.GetFieldValue<string>(2)
+                            let snapshotJson = reader.GetFieldValue<'F>(2)
 
                             if isDeleted then
                                 return Error(sprintf "object %A type %s%s is deleted" aggregateId version name)
@@ -2721,9 +2716,9 @@ module PgStorage =
                 (name: Name)
                 (aggregateId: System.Guid)
                 (md: Metadata)
-                (events: List<string>)
+                (events: List<'F>)
                 : Result<List<int>, string> =
-                (this :> IEventStore<string>)
+                (this :> IEventStore<'F>)
                     .AddAggregateEventsWithCausalityMd eventId version name aggregateId md events (Some (Guid.NewGuid())) None
 
             member this.AddAggregateEventsWithCausalityMd
@@ -2732,7 +2727,7 @@ module PgStorage =
                 (name: Name)
                 (aggregateId: System.Guid)
                 (md: Metadata)
-                (events: List<string>)
+                (events: List<'F>)
                 (correlationId: Option<Guid>)
                 (causationId: Option<Guid>)
                 : Result<List<int>, string> =
@@ -2792,7 +2787,7 @@ module PgStorage =
                     logger.LogError(sprintf "AddAggregateEventsWithCausalityMd. An error occurred: %A" ex.Message)
                     Error ex.Message
 
-            member this.MultiAddAggregateEventsMd md (arg: List<EventId * List<Json> * Version * Name * AggregateId>) =
+            member this.MultiAddAggregateEventsMd md (arg: List<EventId * List<'F> * Version * Name * AggregateId>) =
                 logger.LogDebug(sprintf "MultiAddAggregateEventsMd %A %s" arg md)
 
                 let result =
@@ -2869,7 +2864,7 @@ module PgStorage =
                     logger.LogError(sprintf "an error occurred: %A" ex.Message)
                     Error ex.Message
 
-            member this.GetAggregateEventsAfterId version name aggregateId id : Result<List<EventId * Json>, string> =
+            member this.GetAggregateEventsAfterId version name aggregateId id : Result<List<EventId * 'F>, string> =
                 logger.LogDebug(sprintf "GetAggregateEventsAfterId %s %s %A %d" version name aggregateId id)
 
                 let query =
@@ -2890,7 +2885,7 @@ module PgStorage =
 
                     while reader.Read() do
                         let eventId = reader.GetInt32(0)
-                        let eventJson = reader.GetFieldValue<string>(1)
+                        let eventJson = reader.GetFieldValue<'F>(1)
                         results.Add(eventId, eventJson)
 
                     results |> Seq.toList |> Ok
@@ -2898,7 +2893,7 @@ module PgStorage =
                     logger.LogError(sprintf "GetAggregateEventsAfterId. an error occurred: %A" ex.Message)
                     Error ex.Message
 
-            member this.GetAggregateEvents version name aggregateId : Result<List<EventId * Json>, string> =
+            member this.GetAggregateEvents version name aggregateId : Result<List<EventId * 'F>, string> =
                 logger.LogDebug(sprintf "GetAggregateEvents %s %s %A" version name aggregateId)
 
                 let query =
@@ -2917,7 +2912,7 @@ module PgStorage =
                                         |> Sql.connect
                                         |> Sql.query query
                                         |> Sql.parameters [ "aggregateId", Sql.uuid aggregateId ]
-                                        |> Sql.execute (fun read -> (read.int "id", readAsText read "event"))
+                                        |> Sql.execute (fun read -> (read.int "id", readFormat read "event"))
                                         |> Seq.toList
                                         |> Ok
                                     with _ as ex ->
@@ -2935,7 +2930,7 @@ module PgStorage =
 
             member this.GetAggregateEventsAsync
                 (version, name, aggregateId, ?ct: CancellationToken)
-                : Task<Result<List<EventId * Json>, string>> =
+                : Task<Result<List<EventId * 'F>, string>> =
                 logger.LogDebug(sprintf "GetAggregateEventsAsync %s %s %A" version name aggregateId)
 
                 let query =
@@ -2960,7 +2955,7 @@ module PgStorage =
 
                         while! reader.ReadAsync(cts.Token).ConfigureAwait(false) do
                             let eventId = reader.GetInt32(0)
-                            let eventJson = reader.GetFieldValue<string>(1)
+                            let eventJson = reader.GetFieldValue<'F>(1)
                             results.Add(eventId, eventJson)
 
                         return results |> Seq.toList |> Ok
@@ -3005,10 +3000,10 @@ module PgStorage =
                                             |> Sql.connect
                                             |> Sql.executeTransaction
                                                 [ sqlReplaceAllAggregates,
-                                                  [ [ ("@snapshot", sqlJson snapshot)
+                                                  [ [ ("@snapshot", sqlFormat snapshot)
                                                       ("@aggregateId", Sql.uuid aggregateId) ] ]
                                                   sqlReplaceAllEvents,
-                                                  [ [ ("@event", sqlJson event)
+                                                  [ [ ("@event", sqlFormat event)
                                                       ("@aggregateId", Sql.uuid aggregateId) ] ] ]
 
                                         transaction.Commit()
@@ -3244,7 +3239,7 @@ module PgStorage =
                         name
 
                 let lastEventId =
-                    (this :> IEventStore<string>).TryGetLastAggregateEventId version name aggregateId
+                    (this :> IEventStore<'F>).TryGetLastAggregateEventId version name aggregateId
 
                 if
                     (lastEventId.IsNone && eventId = 0)
@@ -3259,7 +3254,7 @@ module PgStorage =
                                     |> Sql.executeTransaction
                                         [ command,
                                           [ [ ("aggregate_id", Sql.uuid aggregateId)
-                                              ("snapshot", sqlJson snapshot)
+                                              ("snapshot", sqlFormat snapshot)
                                               ("timestamp", Sql.timestamp System.DateTime.Now)
                                               ("is_deleted", Sql.bool true) ] ] ]
                             },
@@ -3320,7 +3315,7 @@ module PgStorage =
                             try
                                 // Check s1EventId inside the transaction to eliminate TOCTOU
                                 let lastEventId =
-                                    (this :> IEventStore<string>).TryGetLastAggregateEventId s1Version s1name s1AggregateId
+                                    (this :> IEventStore<'F>).TryGetLastAggregateEventId s1Version s1name s1AggregateId
 
                                 if not ((lastEventId.IsNone && s1EventId = 0) || (lastEventId.IsSome && lastEventId.Value = s1EventId)) then
                                     return Error $"error checking event alignments. eventId passed {s1EventId}. Latest event id: {lastEventId}. StreamEventid: {streamEventId}"
@@ -3352,7 +3347,7 @@ module PgStorage =
                                     |> Sql.executeTransaction
                                         [ snapCommand,
                                           [ [ ("aggregate_id", Sql.uuid s1AggregateId)
-                                              ("snapshot", sqlJson s1Snapshot)
+                                              ("snapshot", sqlFormat s1Snapshot)
                                               ("timestamp", Sql.timestamp System.DateTime.Now)
                                               ("is_deleted", Sql.bool true) ] ] ]
 
@@ -3376,7 +3371,7 @@ module PgStorage =
 
                 Async.RunSynchronously(
                     asyncResult {
-                        let! events = (this :> IEventStore<string>).GetAggregateEvents version name aggregateId
+                        let! events = (this :> IEventStore<'F>).GetAggregateEvents version name aggregateId
 
                         let eventsIdsMatchingPredicate =
                             events
@@ -3388,7 +3383,7 @@ module PgStorage =
                             |> Sql.connect
                             |> Sql.executeTransaction
                                 [ sqlUpdate,
-                                  [ [ ("replacement", sqlJson replacement)
+                                  [ [ ("replacement", sqlFormat replacement)
                                       ("ids", Sql.intArray (eventsIdsMatchingPredicate |> List.toArray)) ] ] ]
                             |> ignore
 
@@ -3417,7 +3412,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.query query
                                 |> Sql.parameters [ "aggregateId", Sql.uuid aggregateId ]
-                                |> Sql.execute (fun read -> (read.int "id", readAsText read "snapshot"))
+                                |> Sql.execute (fun read -> (read.int "id", readFormat read "snapshot"))
                                 |> Seq.toList
                                 |> Ok
                             with ex ->
@@ -3443,7 +3438,7 @@ module PgStorage =
                                 |> Sql.executeTransaction
                                     [ updateCommand,
                                       [ for (id, newSnap) in updates do
-                                            yield [ ("snapshot", sqlJson newSnap); ("id", Sql.int id) ] ] ]
+                                            yield [ ("snapshot", sqlFormat newSnap); ("id", Sql.int id) ] ] ]
                                 |> ignore
 
                             return ()
@@ -3476,7 +3471,7 @@ module PgStorage =
                             |> Sql.connect
                             |> Sql.query query
                             |> Sql.parameters [ "aggregateId", Sql.uuid aggregateId ]
-                            |> Sql.executeAsync (fun read -> (read.int "id", readAsText read "snapshot"))
+                            |> Sql.executeAsync (fun read -> (read.int "id", readFormat read "snapshot"))
 
                         return snapshots
                     }
@@ -3498,7 +3493,7 @@ module PgStorage =
                                 |> Sql.executeTransactionAsync
                                     [ updateCommand,
                                       [ for (id, newSnap) in updates ->
-                                            [ ("snapshot", sqlJson newSnap); ("id", Sql.int id) ] ] ]
+                                            [ ("snapshot", sqlFormat newSnap); ("id", Sql.int id) ] ] ]
 
                             return ()
                     with ex ->
@@ -3522,7 +3517,7 @@ module PgStorage =
                 let ct = defaultArg ct CancellationToken.None
 
                 taskResult {
-                    let! events = (this :> IEventStore<string>).GetAggregateEventsAsync(version, name, aggregateId, ct)
+                    let! events = (this :> IEventStore<'F>).GetAggregateEventsAsync(version, name, aggregateId, ct)
 
                     let eventsIdsMatchingPredicate =
                         events
@@ -3536,7 +3531,7 @@ module PgStorage =
                                 |> Sql.connect
                                 |> Sql.executeTransactionAsync
                                     [ sqlUpdate,
-                                      [ [ ("replacement", sqlJson replacement)
+                                      [ [ ("replacement", sqlFormat replacement)
                                           ("ids", Sql.intArray (eventsIdsMatchingPredicate |> List.toArray)) ] ] ]
 
                             return ()
@@ -3564,7 +3559,7 @@ module PgStorage =
                             readConnection
                             |> Sql.connect
                             |> Sql.query query
-                            |> Sql.executeAsync (fun read -> (read.int "id", readAsText read "snapshot"))
+                            |> Sql.executeAsync (fun read -> (read.int "id", readFormat read "snapshot"))
 
                         return snapshots
                     }
@@ -3589,7 +3584,7 @@ module PgStorage =
                                 |> Sql.executeTransactionAsync
                                     [ updateCommand,
                                       [ for (id, newSnap) in updates ->
-                                            [ ("snapshot", sqlJson newSnap); ("id", Sql.int id) ] ] ]
+                                            [ ("snapshot", sqlFormat newSnap); ("id", Sql.int id) ] ] ]
 
                             return updates.Length
                         else
@@ -3611,7 +3606,7 @@ module PgStorage =
                 s1EventId
                 s1AggregateId
                 s1Snapshot
-                (arg: List<EventId * List<string> * Version * Name * AggregateId>)
+                (arg: List<EventId * List<'F> * Version * Name * AggregateId>)
                 =
                 logger.LogDebug(sprintf "SnapshotMarkDeletedAndMultiAddAggregateEventsMd %s %s %A" s1Version s1name s1AggregateId)
 
@@ -3630,7 +3625,7 @@ module PgStorage =
                         try
                             // Check s1EventId inside the transaction to eliminate TOCTOU
                             let lastEventId =
-                                (this :> IEventStore<string>).TryGetLastAggregateEventId s1Version s1name s1AggregateId
+                                (this :> IEventStore<'F>).TryGetLastAggregateEventId s1Version s1name s1AggregateId
 
                             if not ((lastEventId.IsNone && s1EventId = 0) || (lastEventId.IsSome && lastEventId.Value = s1EventId)) then
                                 return Error(
@@ -3679,7 +3674,7 @@ module PgStorage =
                                 |> Sql.executeTransaction
                                     [ snapCommand,
                                       [ [ ("aggregate_id", Sql.uuid s1AggregateId)
-                                          ("snapshot", sqlJson s1Snapshot)
+                                          ("snapshot", sqlFormat s1Snapshot)
                                           ("timestamp", Sql.timestamp System.DateTime.Now)
                                           ("is_deleted", Sql.bool true) ] ] ]
 
@@ -3795,11 +3790,11 @@ module PgStorage =
                     use cmd = new NpgsqlCommand(commandText, conn)
                     cmd.Parameters.AddWithValue("correlation_id", correlationId) |> ignore
                     use reader = cmd.ExecuteReader()
-                    let results = ResizeArray<AggregateId * EventId * string>()
+                    let results = ResizeArray<AggregateId * EventId * 'F>()
                     while reader.Read() do
                         let aggId = reader.GetGuid(0)
                         let evId = reader.GetInt32(1)
-                        let evPayload = reader.GetString(2)
+                        let evPayload = reader.GetFieldValue<'F>(2)
                         results.Add((aggId, evId, evPayload))
                     Ok (List.ofSeq results)
                 with ex ->
@@ -3815,14 +3810,33 @@ module PgStorage =
                         use cmd = new NpgsqlCommand(commandText, conn)
                         cmd.Parameters.AddWithValue("correlation_id", correlationId) |> ignore
                         use! reader = cmd.ExecuteReaderAsync(defaultArg ct CancellationToken.None).ConfigureAwait(false)
-                        let results = ResizeArray<AggregateId * EventId * string>()
+                        let results = ResizeArray<AggregateId * EventId * 'F>()
                         while! reader.ReadAsync(defaultArg ct CancellationToken.None).ConfigureAwait(false) do
                             let aggId = reader.GetGuid(0)
                             let evId = reader.GetInt32(1)
-                            let evPayload = reader.GetString(2)
+                            let evPayload = reader.GetFieldValue<'F>(2)
                             results.Add((aggId, evId, evPayload))
                         return Ok (List.ofSeq results)
                     with ex ->
                         logger.LogError(sprintf "FindEventsByCorrelationIdAsync error: %s" ex.Message)
                         return Error ex.Message
                 }
+
+
+    type PgEventStore(readConnection: string, writeConnection: string, readAsText: RowReader -> (string -> string)) =
+        inherit PgEventStoreBase<string>(
+            readConnection,
+            writeConnection,
+            readAsText,
+            sqlJson,
+            builder.Services.BuildServiceProvider().GetRequiredService<ILogger<PgEventStore>>()
+        )
+
+        new(readConnection: string, writeConnection: string) =
+            PgEventStore(readConnection, writeConnection, readAsText)
+
+        new(connection: string, readAsText: RowReader -> (string -> string)) =
+            PgEventStore(connection, connection, readAsText)
+
+        new(connection: string) =
+            PgEventStore(connection, connection)
