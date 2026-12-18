@@ -47,7 +47,8 @@ let pgReset () =
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
-let mssqlPassword = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD")
+let mssqlPassword = Environment.GetEnvironmentVariable("MSSQL_PASSWORD")
+
 let sqlCacheConnectionString = $"Server=127.0.0.1,1433;Database=sharpinoCache;User Id=sa;Password={mssqlPassword};TrustServerCertificate=True;"
 
 let clearL2SqlCache () =
@@ -78,7 +79,7 @@ let getL2SqlCacheKeys () =
 
 [<Tests>]
 let tests =
-    testList "L2 SQL Cache Verification" [
+    testSequenced <| testList "L2 SQL Cache Verification" [
         testCase "Expect that L2 SQL cache gets populated when fetching user details" <| fun () ->
             // Arrange
             pgReset()
@@ -131,7 +132,7 @@ let tests =
             // Assert: L2 SQL cache table has the statePerAggregate entry
             let keys = getL2SqlCacheKeys()
             printfn "SQL L2 Cache Keys after command: %A" keys
-            let hasAggregateKey = keys |> List.exists (fun k -> k.Contains(todo.TodoId.ToString()))
+            let hasAggregateKey = keys |> List.exists (fun k -> k.Contains(todo.TodoId.Value.ToString()))
             Expect.isTrue hasAggregateKey "SQL L2 Cache should contain an entry for the updated aggregate"
 
             // Act 2: Simulate another node evicting its L1 cache entry

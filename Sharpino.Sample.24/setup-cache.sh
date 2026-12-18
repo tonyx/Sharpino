@@ -1,11 +1,17 @@
 #!/bin/bash
 set -e
 
-MSSQL_SA_PASSWORD="${MSSQL_SA_PASSWORD:?Please set MSSQL_SA_PASSWORD}"
-
 # Get the directory of the script
 DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )"
 cd "$DIR"
+
+if [ -z "${MSSQL_SA_PASSWORD:-}" ] && [ -f .env ]; then
+  set -a
+  source .env
+  set +a
+fi
+
+MSSQL_SA_PASSWORD="${MSSQL_SA_PASSWORD:?Please set MSSQL_SA_PASSWORD}"
 
 echo "Starting SQL Server container (sqledge)..."
 docker compose up -d sqledge
