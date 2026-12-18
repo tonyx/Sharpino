@@ -14,6 +14,7 @@ open Sharpino.EventBroker
 open Sharpino.Template.Models
 open Sharpino.Template.Models.Details
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.Template.TodosManager
 
 Env.Load() |> ignore
@@ -31,21 +32,21 @@ let connection =
     $"Password={password}"
 
 let pgEventStore = PgStorage.PgEventStore connection
-let todoViewer = getAggregateStorageFreshStateViewer<Todo, TodoEvents, string> pgEventStore
-let userViewer = getAggregateStorageFreshStateViewer<User, UserEvents, string> pgEventStore
+let todoViewer = getAggregateStorageFreshStateViewer<TodoAggregate, TodoEvents, string> pgEventStore
+let userViewer = getAggregateStorageFreshStateViewer<UserAggregate, UserEvents, string> pgEventStore
 
-let todoViewerAsync = getAggregateStorageFreshStateViewerAsync<Todo, TodoEvents, string> pgEventStore
-let userViewerAsync = getAggregateStorageFreshStateViewerAsync<User, UserEvents, string> pgEventStore
+let todoViewerAsync = getAggregateStorageFreshStateViewerAsync<TodoAggregate, TodoEvents, string> pgEventStore
+let userViewerAsync = getAggregateStorageFreshStateViewerAsync<UserAggregate, UserEvents, string> pgEventStore
 
 let manager = TodoManager(MessageSenders.NoSender, pgEventStore, todoViewer, userViewer, todoViewerAsync, userViewerAsync)
 
 let pgReset () =
-    pgEventStore.Reset Todo.Version Todo.StorageName |> ignore
-    pgEventStore.Reset User.Version User.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Todo.Version Todo.StorageName |> ignore
-    pgEventStore.ResetAggregateStream User.Version User.StorageName |> ignore
-    StateCache2<Todo>.Instance.Invalidate()
-    StateCache2<User>.Instance.Invalidate()
+    pgEventStore.Reset TodoAggregate.Version TodoAggregate.StorageName |> ignore
+    pgEventStore.Reset UserAggregate.Version UserAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream TodoAggregate.Version TodoAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream UserAggregate.Version UserAggregate.StorageName |> ignore
+    StateCache2<TodoAggregate>.Instance.Invalidate()
+    StateCache2<UserAggregate>.Instance.Invalidate()
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
@@ -139,11 +140,11 @@ let postgresTests =
             let addUserResult = manager.AddUser user
             Expect.isOk addUserResult "Should successfully add user"
 
-            let assignResult = manager.AssignTodo (UserId user.Id) (TodoId todo.Id)
+            let assignResult = manager.AssignTodo user.UserId todo.TodoId
             Expect.isOk assignResult "Should successfully assign todo to user"
 
             // Request User Details, which executes Memoize to populate details cache
-            let detailsResult = manager.GetUserDetails (UserId user.Id)
+            let detailsResult = manager.GetUserDetails user.UserId
             Expect.isOk detailsResult "Should successfully get user details"
 
             // Assert
@@ -250,9 +251,9 @@ let redisTests =
                 let user = User.New "Bob"
                 Expect.isOk (manager.AddUser user) "Should add user"
 
-                Expect.isOk (manager.AssignTodo (UserId user.Id) (TodoId todo.Id)) "Should assign todo"
+                Expect.isOk (manager.AssignTodo user.UserId todo.TodoId) "Should assign todo"
 
-                let detailsResult = manager.GetUserDetails (UserId user.Id)
+                let detailsResult = manager.GetUserDetails user.UserId
                 Expect.isOk detailsResult "Should get user details"
 
                 // Wait briefly for async L2 writes to settle

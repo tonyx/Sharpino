@@ -77,7 +77,7 @@ let getL2PgCacheKeys () =
 
 [<Tests>]
 let tests =
-    testList "L2 Postgres Cache Verification" [
+    testSequenced <| testList "L2 Postgres Cache Verification" [
         testCase "Expect that L2 Postgres cache gets populated when fetching user details" <| fun () ->
             // Arrange
             pgReset()

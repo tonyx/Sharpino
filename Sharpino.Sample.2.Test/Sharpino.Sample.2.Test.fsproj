@@ -14,7 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Expecto" Version="11.1.1" />
     <PackageReference Include="YoloDev.Expecto.TestSdk" Version="1.0.0" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
   </ItemGroup>
 
   <ItemGroup>
