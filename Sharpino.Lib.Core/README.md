@@ -1,7 +1,7 @@
 # Sharpino
 
 
-<img src="./ico/sharpino.png" alt="drawing" width="50"/>
+<img src="../ico/sharpino.png" alt="drawing" width="50"/>
 
 
 ## A little F# Event Sourcing Library
@@ -42,14 +42,14 @@ More documentation [www.sharpino.eu](https://www.sharpino.eu)
 ## Projects
 __Sharpino.Lib.Core__:
 
-- [Core.fs](Sharpino.Lib.Core/Core.fs): Abstract definition of _Events_, _Commands_ and _Undoer_ (or compensator), definition of "evolve" function for aggregates and contexts to compute the next state given the current state and a list of event.
+- [Core.fs](./Core.fs): Abstract definition of _Events_, _Commands_ and _Undoer_ (or compensator), definition of "evolve" function for aggregates and contexts to compute the next state given the current state and a list of event.
 
 __Sharpino.Lib__:
 
-- [CommandHandler.fs](Sharpino.Lib/CommandHandler.fs): Gets and stores snapshots, executes commands, and produces and stores events passing them to the __event store__.
-- [PgEventStore.fs](Sharpino.Lib/PgEventStore.fs) and [MemoryStorage.fs](Sharpino.Lib/MemoryStorage.fs): Manages persistence of events in Postgres or in-memory respectively using string encoding (usually JSON)
-- [PgBinaryEventStore.fs](Sharpino.Lib/PgBinaryEventStore.fs): Manages persistence of events in Postgres using binary encoding (examples are based on Fspickler external lib)
-- [Cache.fs](Sharpino.Lib/Cache.fs). Caches the current state of contexts or aggregates.
+- [CommandHandler.fs](../Sharpino.Lib/CommandHandler.fs): Gets and stores snapshots, executes commands, and produces and stores events passing them to the __event store__.
+- [PgEventStore.fs](../Sharpino.Lib/PgEventStore.fs) and [MemoryStorage.fs](../Sharpino.Lib/MemoryStorage.fs): Manages persistence of events in Postgres or in-memory respectively using string encoding (usually JSON)
+- [PgBinaryEventStore.fs](../Sharpino.Lib/PgBinaryEventStore.fs): Manages persistence of events in Postgres using binary encoding (examples are based on Fspickler external lib)
+- [Cache.fs](../Sharpino.Lib/Cache.fs). Caches the current state of contexts or aggregates.
 
 
 ## How to use it
@@ -77,7 +77,7 @@ runTests.sh
 
  
 ## How to contribute
-Please read the [CONTRIBUTING.md](CONTRIBUTING.md) for all the information about how to contribute to the project.
+Please read the [CONTRIBUTING.md](../CONTRIBUTING.md) for all the information about how to contribute to the project.
 
 Or you can run the test in the single directories.
 
@@ -127,7 +127,7 @@ A heartfelt thank you to  [Jetbrains](https://www.jetbrains.com) who have genero
 - Version 6.2.2. Added getAllFilteredAggregateStatesUnskippedErrorsAsync which fails if an aggregate read fails for instance duet to an upcast failure or any other reason. Use case: you evolve an aggregate and upcast, then you want to reload all the aggregates, you get a failure and so you fix it. Previously getAllFilteredAggregateStatesAsync would have returned the other aggregates and silently ignored the failure of the upcasting of the current aggregate. Now it fails, 
 - Version 6.2.1. Various fixes and improvement in eventstore/opt lock (Courtesy by Cloude Sonnet/Opus). The CheckLastEventId2.sql provides an improved lock check and so you should apply it (as a dbmate migration file, as usual). 
 - Version 6.1.4. Improve Cancellation Token handling. Added `getAllAggregateStatesEnumerableAsync` (optimized version using C# IAsyncEnumerable).
-- [New On line doc](www.sharpino.eu)
+- [New On line doc](https://www.sharpino.eu)
 - Version 6.1.3. Redis L2/Backplane support (see example 28)
 - [Made some append tests compared with Uma.Db.](https://github.com/tonyx/sharpinoVsUmaDbTest). Despite in a sequential tests with 10000 events Sharpino is faster, in parallel tests it is considerably slower than UmaDb.
 - Published a short paper: [Dynamic Consistency Boundaries in Event Sourcing via Multi-Stream Optimistic Concurrency Control](https://zenodo.org/records/21157057)
@@ -298,7 +298,7 @@ insert the SQL statements provided above by changing the version (_01) and stora
 - Version 4.5.8: added runInitAsync and runMultipleInitAsync to CommandHanldler and related db functions with optional CancellationToken.
 - Version 4.5.7: using console logging by default on Core.fs, update dependencies
 - Version 4.5.6: fix an update of refreshable/cachable details.
-- Version 4.5.5: added cachable details/view: a detailed view can be Refreshable and cachable, so that it refreshes when any of its object is updated (i.e. a related event is stored): [CACHING_DETAILS_VIEW.md](CACHING_DETAILS_VIEW.md)
+- Version 4.5.5: added cachable details/view: a detailed view can be Refreshable and cachable, so that it refreshes when any of its object is updated (i.e. a related event is stored): [CACHING_DETAILS_VIEW.md](../CACHING_DETAILS_VIEW.md)
 - Version 4.5.4: few more versions of eventstore functions handling task/cancellationToken
 - Version 4.5.3: removed some dupication in eventstore
 - Version 4.5.2: changed the definition of "undoer" in core (returning new state not only compensation events). Cleaned core a little. It may break existing code ("undoers" may need an update).

@@ -11,7 +11,7 @@ port=5432
 database=sharpino
 userId=sharpino
 password=sharpino
-DATABASE_URL="postgres://sharpino:sharpino@127.0.0.1:5432/sharpino?sslmode=disable"
+DATABASE_URL="postgres://sharpino:${POSTGRES_PASSWORD}@127.0.0.1:5432/sharpino?sslmode=disable"
 ```
 
 

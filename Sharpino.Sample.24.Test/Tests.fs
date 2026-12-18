@@ -47,7 +47,8 @@ let pgReset () =
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
-let sqlCacheConnectionString = "Server=127.0.0.1,1433;Database=sharpinoCache;User Id=sa;Password=Sharpino@1234;TrustServerCertificate=True;"
+let mssqlPassword = Environment.GetEnvironmentVariable("MSSQL_SA_PASSWORD")
+let sqlCacheConnectionString = $"Server=127.0.0.1,1433;Database=sharpinoCache;User Id=sa;Password={mssqlPassword};TrustServerCertificate=True;"
 
 let clearL2SqlCache () =
     use conn = new SqlConnection(sqlCacheConnectionString)

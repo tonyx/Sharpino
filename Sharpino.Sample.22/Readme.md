@@ -34,7 +34,7 @@ port=5435
 database=sharpino
 userId=sharpino
 password=password
-DATABASE_URL="postgres://sharpino:password@127.0.0.1:5435/sharpino?sslmode=disable"
+DATABASE_URL="postgres://sharpino:${POSTGRES_PASSWORD}@127.0.0.1:5435/sharpino?sslmode=disable"
 ```
 
 2. Create the following local file appSettings.json with the following content:
@@ -53,10 +53,10 @@ DATABASE_URL="postgres://sharpino:password@127.0.0.1:5435/sharpino?sslmode=disab
  "Cache": {
     "IgnoreIncomingBackplaneNotifications": false,
     "L2SqlCacheEnabled": true,
-    "L2CacheSqlUrl": "Server=127.0.0.1,1433;Database=sharpinoCache;User Id=sa;Password=Sharpino@1234;TrustServerCertificate=True;",
+    "L2CacheSqlUrl": "Server=127.0.0.1,1433;Database=sharpinoCache;User Id=sa;Password=<your-mssql-sa-password>;TrustServerCertificate=True;",
     "L2CacheSqlTableName": "SharpinoL2Cache",
     "L2ServiceBusEnabled": true,
-    "ServiceBusConnectionString": "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;",
+    "ServiceBusConnectionString": "Endpoint=sb://localhost;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=<your-sas-key>;UseDevelopmentEmulator=true;",
     "ServiceBusTopicName": "sharpino-topic",
     "ServiceBusSubscriptionName": "sharpino-sub-1",
     "L2CacheExpirationSeconds": 120

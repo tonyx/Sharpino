@@ -33,7 +33,7 @@ You can connect to this SQL Server instance using any standard SQL client, such 
 | **Port** | `1433` |
 | **Authentication** | SQL Server Authentication |
 | **Username** | `sa` |
-| **Password** | `Sharpino@1234` |
+| **Password** | `<your-mssql-sa-password>` |
 | **Database** | `sharpinoCache` |
 | **Trust Server Certificate** | `True` (Required for SQL Server 2022+ local connections) |
 
@@ -43,7 +43,7 @@ You can connect to this SQL Server instance using any standard SQL client, such 
 1. Select **New Connection** -> **MS SQL Server**.
 2. Set **Host** to `127.0.0.1` and **Port** to `1433`.
 3. Set **Database** to `sharpinoCache`.
-4. Set **Username** to `sa` and **Password** to `Sharpino@1234`.
+4. Set **Username** to `sa` and **Password** to `<your-mssql-sa-password>`.
 5. Go to the **Driver properties** tab and ensure `trustServerCertificate` is set to `true`.
 6. Click **Test Connection** and then **Finish**.
 
@@ -53,7 +53,7 @@ You can connect to this SQL Server instance using any standard SQL client, such 
 3. Server: `127.0.0.1`.
 4. Authentication Type: **SQL Login**.
 5. User name: `sa`.
-6. Password: `Sharpino@1234`.
+6. Password: `<your-mssql-sa-password>`.
 7. Database name: `sharpinoCache`.
 8. Advanced -> Set **Trust Server Certificate** to `True` (or check the checkbox in the connection window).
 

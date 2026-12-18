@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 11
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Build Sharpino.Lib.Core
+        run: dotnet build Sharpino.Lib.Core/Sharpino.Lib.Core.fsproj -c Release
+
+      - name: Build Sharpino.Lib
+        run: dotnet build Sharpino.Lib/Sharpino.Lib.fsproj -c Release
+
+      - name: Build Sharpino.Lib.Test
+        run: dotnet build Sharpino.Lib.Test/Sharpino.Lib.Test.fsproj -c Release
+
+      - name: Run Sanitizer and Causality Tests
+        run: dotnet run --project Sharpino.Lib.Test/Sharpino.Lib.Test.fsproj -c Release --no-build -- --filter-test-list "Sanitizer and Causality Tests"
+
+      - name: Run Core evolveSkippingErrors Verification Tests
+        run: dotnet run --project Sharpino.Lib.Test/Sharpino.Lib.Test.fsproj -c Release --no-build -- --filter-test-list "Core evolveSkippingErrors Verification Tests"
+
+      - name: Run Optimistic Locking, Cache Eviction, and Multi-Processor Coordination Tests
+        run: dotnet run --project Sharpino.Lib.Test/Sharpino.Lib.Test.fsproj -c Release --no-build -- --filter-test-list "Optimistic Locking, Cache Eviction, and Multi-Processor Coordination Tests"
+
+      - name: Run AggregateCache3 L2 and Multi-Tier Cache Tests
+        run: dotnet run --project Sharpino.Lib.Test/Sharpino.Lib.Test.fsproj -c Release --no-build -- --filter-test-list "AggregateCache3 L2 and Multi-Tier Cache Tests"
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST (Semgrep)
+        run: |
+          python3 -m pip install --upgrade semgrep
+          semgrep --config=auto --error
+
+      - name: Dependency review
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
