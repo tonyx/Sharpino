@@ -78,11 +78,8 @@ module Supermarket =
         member this.Goods=
             result {
                 let! goods =
-                    getFilteredAggregateStatesInATimeInterval2<Good, GoodEvents, 'F>
+                    getAllAggregateStates<Good, GoodEvents, 'F> 
                         eventStore
-                        DateTime.MinValue
-                        DateTime.MaxValue
-                        (fun _ -> true)
                 return goods |>> snd  
             }
 
@@ -90,11 +87,9 @@ module Supermarket =
             result {
                 
                 let! existingGoods =
-                    getFilteredAggregateStatesInATimeInterval2<Good, GoodEvents, 'F>
-                        eventStore
-                        DateTime.MinValue
-                        DateTime.MaxValue
+                    getAllFilteredAggregateStates<Good, GoodEvents, byte[]>
                         (fun g -> g.Name = good.Name)
+                        eventStore
                
                 let! existsWithTheSameName =
                     existingGoods

@@ -30,7 +30,7 @@ let setUp () =
     AggregateCache3.Instance.Clear()
     
 let studentViewer = getAggregateStorageFreshStateViewer<Student2, StudentEvents2, string> pgEventStore
-let allStudentsViewer = fun () ->StateView.getFilteredAggregateStatesInATimeInterval2<Student2, StudentEvents2, string> pgEventStore DateTime.MinValue DateTime.MaxValue (fun _ -> true)
+let allStudentsViewer = fun () ->StateView.getAllAggregateStates<Student2, StudentEvents2, string> pgEventStore  
 
 let studentManager2: StudentManager2 =
     StudentManager2

@@ -3190,8 +3190,6 @@ module PgStorage =
             member this.GetUndeletedAggregateIdsAsync(version, name, ?ct) =
                 logger.LogDebug(sprintf "GetUndeletedAggregateIdsAsync %s %s" version name)
 
-                // old query was "SELECT DISTINCT s.aggregate_id FROM snapshots%s%s s INNER JOIN (SELECT aggregate_id, is_deleted, ROW_NUMBER() OVER (PARTITION BY aggregate_id ORDER BY id DESC) as rn FROM snapshots%s%s) latest ON s.aggregate_id = latest.aggregate_id AND latest.rn = 1 WHERE latest.is_deleted = false"
-
                 let query =
                     sprintf
                         """

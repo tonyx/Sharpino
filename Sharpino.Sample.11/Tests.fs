@@ -128,11 +128,8 @@ let distributedCourseManager = CourseManager(pgEventStore, rabbitMqCourseStateVi
 
 let courseManager = CourseManager(pgEventStore, courseViewer, studentViewer, MessageSenders.NoSender,
                                      fun () ->
-                                        StateView.getFilteredAggregateStatesInATimeInterval2<Student, StudentEvents, string>
-                                           pgEventStore
-                                           DateTime.MinValue
-                                           DateTime.MaxValue
-                                           (fun _ -> true)
+                                        StateView.getAllAggregateStates<Student, StudentEvents, string>
+                                            pgEventStore
                                      )
 
 [<Tests>]

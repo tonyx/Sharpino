@@ -55,11 +55,8 @@ let courseManager = CourseManager(
 
                                     MessageSenders.NoSender,
                                     fun () ->
-                                        StateView.getFilteredAggregateStatesInATimeInterval2<Student, StudentEvents, string>
-                                           pgEventStore
-                                           DateTime.MinValue
-                                           DateTime.MaxValue
-                                           (fun _ -> true)
+                                        StateView.getAllAggregateStates<Student, StudentEvents, string>
+                                            pgEventStore
                                  )
 
 [<Tests>]
@@ -535,6 +532,7 @@ let tests =
             Expect.isOk students "students should be retrieved"
             Expect.equal students.OkValue.Length 2 "students should be 2"
 
+        // placeholder
         testCase "Sanitization How-To: Course stream with corrupted event is healed via CourseNoOp" <| fun _ ->
             setUp ()
             let math = Course.MkCourse ("Math", 10)

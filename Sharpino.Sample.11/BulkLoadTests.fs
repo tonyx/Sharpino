@@ -45,11 +45,8 @@ let courseManager =
         studentViewer,
         MessageSenders.NoSender,
             fun () ->
-                StateView.getFilteredAggregateStatesInATimeInterval2<Student, StudentEvents, string>
+                StateView.getAllAggregateStates<Student, StudentEvents, string>
                    pgEventStore
-                   DateTime.MinValue
-                   DateTime.MaxValue
-                   (fun _ -> true)
         )
 [<Tests>]
 let tests =

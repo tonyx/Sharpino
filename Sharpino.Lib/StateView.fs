@@ -1038,69 +1038,8 @@ module StateView =
                     else    
                         return result
             }
-    
-    [<Obsolete "getFilteredAggregateStatesInATimeInterval2 instead ">]
-    let inline getFilteredAggregateSnapshotsInATimeInterval<'A, 'F
-        when 'A: (static member Deserialize: 'F -> Result<'A, string>)
-        and 'A: (static member StorageName: string)
-        and 'A: (static member Version: string)
-        >
-        (eventStore: IEventStore<'F>)
-        (start: DateTime)
-        (end_: DateTime)
-        (predicate: 'A -> bool)
-        =
-            logger.LogDebug (sprintf "getFilteredAggregateSnapshotsInATimeInterval %A - %s - %s" id 'A.Version 'A.StorageName)
-            result
-                {
-                    let! allSnapshotsInTimeInterval = eventStore.GetAggregateSnapshotsInATimeInterval 'A.Version 'A.StorageName start end_
-                    let! usersGot =
-                        allSnapshotsInTimeInterval
-                        |>> (fun (_, _, date, snapshot) -> (date, snapshot))
-                        |> List.traverseResultM (fun (date, x) -> 'A.Deserialize x |> Result.map (fun x -> (date, x)))
-                    let result = 
-                        usersGot
-                        |> List.filter (fun (_, x) -> predicate x)
-                    return result     
-                }
-    
-    [<Obsolete "use getFilteredAggregateStatesInATimeInterval2">]
-    let inline getFilteredAggregateStatesInATimeInterval<'A, 'E, 'F
-        when 'E :> Event<'A>
-        and 'A: (member Id: Guid)
-        and 'E : (static member Deserialize: 'F -> Result<'E, string>)
-        and 'A: (static member Deserialize: 'F -> Result<'A, string>)
-        and 'A: (static member StorageName: string)
-        and 'A: (static member Version: string)
-        >
-        (eventStore: IEventStore<'F>)
-        (start: DateTime)
-        (end_: DateTime)
-        (initialStateFilter: 'A -> bool)
-        (currentStateFilter: 'A -> bool)
-        =
-            logger.LogDebug (sprintf "getFilteredAggregateStatesInATimeInterval %A - %s - %s" id 'A.Version 'A.StorageName)
-            result
-                {
-                    let! allInitialStates =
-                        getFilteredAggregateSnapshotsInATimeInterval<'A, 'F> eventStore start end_ initialStateFilter
-                        |> Result.map (fun x -> x |>> snd)
-                   
-                    let ids = allInitialStates |>> fun x -> x.Id
-                    let allStates =
-                        ids
-                        |> List.distinct
-                        |>> (fun id -> getAggregateFreshState<'A, 'E, 'F> id eventStore)
-                    
-                    let okStates = allStates |> List.filter (fun x -> x.IsOk) |> List.map (fun x -> x.OkValue)
-                    let errors = allStates |> List.filter (fun x -> x.IsError)
-                    if errors.Length > 0 then
-                        let errors = errors |> List.fold (fun acc x -> acc + x.ToString()+", ") ""
-                        return! (Error errors)
-                    else 
-                        return okStates |> List.filter (fun (_, x)  -> currentStateFilter x)
-                }
                 
+    [<Obsolete("Use getAllFilteredAggregateStates instead")>]
     let inline getFilteredAggregateStatesInATimeInterval2<'A, 'E, 'F
         when 
         'E :> Event<'A>
@@ -1132,8 +1071,10 @@ module StateView =
                         |> List.filter (fun (_, x)  -> predicate x)
                         |> List.map (fun (id, x) -> (id, x))
                 }
+
     
     // todo: open issue https://github.com/tonyx/Sharpino/issues/57
+    [<Obsolete("Use getAllAggregateStates instead")>]
     let inline getAggregateStatesInATimeInterval<'A, 'E, 'F
         when 'E :> Event<'A>
         and 'E : (static member Deserialize: 'F -> Result<'E, string>)
@@ -1377,6 +1318,9 @@ module StateView =
                         return! Error ex.Message
                 }
 
+    // note: the event store errors should be rare because of the MailboxProcessor used to send ad process any aggregateCommand
+    // so this "fail fast" approach must, indeed, not fail anymore
+
     /// <summary>
     /// Gets all filtered aggregate states
     /// </summary>
@@ -1491,17 +1435,5 @@ module StateView =
             }
 
     
-    [<Obsolete "if you use this you will need all the after-refactoring upcast chain">]
-    let inline getInitialAggregateSnapshot<'A, 'F
-        when 'A: (static member Deserialize: 'F -> Result<'A, string>)
-        and 'A: (static member StorageName: string)
-        and 'A: (static member Version: string)
-        >
-        (id: Guid)
-        (eventStore: IEventStore<'F>)
-        =
-            logger.LogDebug (sprintf "getInitialAggregateSnapshot %A - %s - %s" id 'A.Version 'A.StorageName)
-            eventStore.TryGetFirstSnapshot 'A.Version 'A.StorageName id
-            >>= (fun x -> 'A.Deserialize (snd x))
             
     
