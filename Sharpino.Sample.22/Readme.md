@@ -1,6 +1,4 @@
 
-The L2 cache is still an experimental feature that can be checked by this example.
-
 In this setup we have a command line application that tests the L1 and L2 cache and the invalidation messages.
 You will run the same application twice in two different terminal/console windows.
 
@@ -8,7 +6,7 @@ They will use the dockerized vertions of:
 - PostgresSql as a event store
 - Azure sql as L2 cache
 - Internal memory as L1 cache
-- Azure service bus emulator to exchange messages to force evicting L1 cache entries after any new event.
+- Azure service bus emulator to exchange messages to force evicting L1 cache entries of any other node after any new event.
 
 That means that for an aggregate X we will have
 1. a stream of events on PgSql to rebuild the aggregate
