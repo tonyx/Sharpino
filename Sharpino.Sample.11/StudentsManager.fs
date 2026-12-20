@@ -11,6 +11,7 @@ open Sharpino.EventBroker
 open Sharpino.Sample._11.Student2
 open Sharpino.Sample._11.StudentEvents2
 open Sharpino.Sample._11.StudentCommands2
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Storage
 open Sharpino
 open System
@@ -19,35 +20,35 @@ module StudentManager2 =
     type StudentManager2
         (
             eventStore: IEventStore<string>,
-            studentViewer: AggregateViewer<Student2>,
+            studentViewer: AggregateViewer<Student2Aggregate>,
             messageSenders: MessageSenders,
-            allStudentsAggregateStatesViewer: unit -> Result<(EventId * Student2) list, string>
+            allStudentsAggregateStatesViewer: unit -> Result<(EventId * Student2Aggregate) list, string>
         )
         =
         member this.AddStudent (student: Student2) =
             result
                 {
                     return!
-                        runInit<Student2, StudentEvents2, string>
+                        runInit<Student2Aggregate, StudentEvents2, string>
                         eventStore
                         messageSenders
-                        student
+                        (Student2Aggregate student)
                 }
         
         member this.AddMultipleStudents (students: Student2[]) =
             result
                 {
                     return!
-                        runMultipleInit<Student2, StudentEvents2, string>
+                        runMultipleInit<Student2Aggregate, StudentEvents2, string>
                         eventStore
                         messageSenders
-                        students
+                        (students |> Array.map Student2Aggregate)
                 }
         
         member this.GetStudent (id: Guid)  =
             result
                 {
-                    let! _, student = studentViewer id
+                    let! _, Student2Aggregate student = studentViewer id
                     return student
                 }
         
@@ -56,7 +57,7 @@ module StudentManager2 =
                 {
                     let addNoteToStudent = AddAnnotation note
                     return!
-                        runAggregateCommand<Student2, StudentEvents2, string>
+                        runAggregateCommand<Student2Aggregate, StudentEvents2, string>
                         id
                         eventStore
                         messageSenders
@@ -67,5 +68,5 @@ module StudentManager2 =
             result
                 {
                     let! students = allStudentsAggregateStatesViewer()
-                    return (students |>> snd)
+                    return (students |>> (snd >> fun (Student2Aggregate s) -> s))
                 }        

@@ -45,3 +45,6 @@ __azurite_db_table__.json
 __blobstorage__/
 __queuestorage__/
 *.swp
+
+.nuget/
+.local/

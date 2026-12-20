@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Console</OutputType>
@@ -10,13 +10,15 @@
 
   <ItemGroup>
     <Compile Include="Models/Counter/Counter.fs" />
-    <Compile Include="Models/Counter/Events.fs" />
-    <Compile Include="Models/Counter/Commands.fs" />
-    <Compile Include="Models\Counter\Consumer.fs" />
     <Compile Include="Models/Account/Account.fs" />
-    <Compile Include="Models/Account/Events.fs" />
-    <Compile Include="Models\Account\Commands.fs" />
-    <Compile Include="Models\Account\Consumer.fs" />
+    <Compile Include="Infrastructure/Counter/CounterPersistence.fs" />
+    <Compile Include="Infrastructure/Counter/Events.fs" />
+    <Compile Include="Infrastructure/Counter/Commands.fs" />
+    <Compile Include="Infrastructure/Counter/Consumer.fs" />
+    <Compile Include="Infrastructure/Account/AccountPersistence.fs" />
+    <Compile Include="Infrastructure/Account/Events.fs" />
+    <Compile Include="Infrastructure/Account/Commands.fs" />
+    <Compile Include="Infrastructure/Account/Consumer.fs" />
     <Compile Include="CounterApi.fs" />
     <Compile Include="Tests.fs" />
     <Compile Include="Main.fs" />

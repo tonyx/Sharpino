@@ -5,6 +5,7 @@ open Sharpino.Cache
 open Sharpino.EventBroker
 open Tonyx.Sharpino.Pub.Commons
 open Tonyx.Sharpino.Pub.Supplier
+open Tonyx.Sharpino.Pub.Infrastructure
 
 open Sharpino.CommandHandler
 open Sharpino.Definitions
@@ -22,62 +23,62 @@ module PubSystem =
         fun queueName ->
             fun message ->
                 ValueTask.CompletedTask
-    type PubSystem (storage: IEventStore<string>, messageSenders: MessageSenders, aggregateStateViewer : AggregateViewer<Ingredient>) =
-            let ingredientStateViewer = getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> storage
-            let dishStateViewer = getAggregateStorageFreshStateViewer<Dish, DishEvents, string> storage
+    type PubSystem (storage: IEventStore<string>, messageSenders: MessageSenders, aggregateStateViewer : AggregateViewer<IngredientAggregate>) =
+            let ingredientStateViewer = getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> storage
+            let dishStateViewer = getAggregateStorageFreshStateViewer<DishAggregate, DishEvents, string> storage
 
             new (storage: IEventStore<string>) =
-                PubSystem(storage, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> storage)
+                PubSystem(storage, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> storage)
             member this.AddDish (dish: Dish) =
                 result {
-                    let! result = runInit<Dish, DishEvents, string> storage messageSenders dish
+                    let! result = runInit<DishAggregate, DishEvents, string> storage messageSenders (DishAggregate dish)
                     return result
                 }
 
             member this.AddDishAsync (dish: Dish) =
                 taskResult {
-                    let! result = runInitAsync<Dish, DishEvents, string> storage messageSenders dish None
+                    let! result = runInitAsync<DishAggregate, DishEvents, string> storage messageSenders (DishAggregate dish) None
                     return result
                 }
 
             member this.AddManyDishesAsync (dishes: Dish[]) =
                 taskResult {
-                    let! result = runMultipleInitAsync<Dish, DishEvents, string> storage messageSenders dishes None
+                    let! result = runMultipleInitAsync<DishAggregate, DishEvents, string> storage messageSenders (dishes |> Array.map DishAggregate) None
                     return result
                 }
                 
             member this.AddIngredient ( ingredientId: Guid, name: string ) =
                 result {
-                    let! result = runInit<Ingredient, IngredientEvents, string> storage messageSenders (Ingredient(ingredientId, name, [], []))
+                    let! result = runInit<IngredientAggregate, IngredientEvents, string> storage messageSenders (IngredientAggregate (Ingredient(ingredientId, name, [], [])))
                     return result
                 }
 
             member this.AddIngredientAsync ( ingredientId: Guid, name: string ) =
                 taskResult {
-                    let! result = runInitAsync<Ingredient, IngredientEvents, string> storage messageSenders (Ingredient(ingredientId, name, [], [])) None
+                    let! result = runInitAsync<IngredientAggregate, IngredientEvents, string> storage messageSenders (IngredientAggregate (Ingredient(ingredientId, name, [], []))) None
                     return result
                 }
                 
             member this.AddSupplier ( supplier: Supplier ) =
                 result {
                     let! result =
-                        runInit<Supplier, SupplierEvents, string> storage messageSenders supplier
+                        runInit<SupplierAggregate, SupplierEvents, string> storage messageSenders (SupplierAggregate supplier)
                     return result
                 }
             member this.GetAllSuppliers ()=
                 result {
                     let! suppliers =
-                            StateView.getAllAggregateStates<Supplier, SupplierEvents, string> storage
-                    return suppliers |>> snd
+                            StateView.getAllAggregateStates<SupplierAggregate, SupplierEvents, string> storage
+                    return suppliers |>> (snd >> fun (SupplierAggregate s) -> s)
                 }
                 
             member this.GetAllDishes () =
                 result {
                     let! dishes =
-                        StateView.getAllAggregateStates<Dish, DishEvents, string> storage
+                        StateView.getAllAggregateStates<DishAggregate, DishEvents, string> storage
                    
                     let dishes =
-                        dishes |>> snd
+                        dishes |>> (snd >> fun (DishAggregate d) -> d)
                         
                     return dishes
                 }
@@ -88,7 +89,7 @@ module PubSystem =
                         let refresher =
                             fun () ->
                                 result {
-                                    let! _, dish = dishStateViewer id
+                                    let! _, DishAggregate dish = dishStateViewer id
                                     let! ingredients =
                                         dish.Ingredients
                                         |> List.traverseResultM (fun id -> this.GetIngredient id)
@@ -111,16 +112,16 @@ module PubSystem =
                 
             member this.GetIngredient ( guid: Guid ) =
                 result {
-                    let! _, ingredient = ingredientStateViewer guid
+                    let! _, IngredientAggregate ingredient = ingredientStateViewer guid
                     return ingredient
                 }
                 
             member this.GetAllIngredients () =
                 result {
                     let! ingredients =
-                        StateView.getAllAggregateStates<Ingredient, IngredientEvents, string> storage
+                        StateView.getAllAggregateStates<IngredientAggregate, IngredientEvents, string> storage
                     let ingredients =
-                        ingredients |>> snd    
+                        ingredients |>> (snd >> fun (IngredientAggregate i) -> i)
                     
                     return ingredients
                 }
@@ -129,7 +130,7 @@ module PubSystem =
                 result {
                     let! ingredient = this.GetIngredient guid
                     let addIngredientType = IngredientCommands.AddIngredientType ingredientType 
-                    let! result = runAggregateCommandMd<Ingredient, IngredientEvents, string> guid storage messageSenders "metadata" addIngredientType 
+                    let! result = runAggregateCommandMd<IngredientAggregate, IngredientEvents, string> guid storage messageSenders "metadata" addIngredientType 
                     return result
                 }
 
@@ -137,7 +138,7 @@ module PubSystem =
                 taskResult {
                     let! ingredient = this.GetIngredient guid
                     let addIngredientType = IngredientCommands.AddIngredientType ingredientType 
-                    let! result = runAggregateCommandMdAsync<Ingredient, IngredientEvents, string> guid storage messageSenders "metadata" addIngredientType None
+                    let! result = runAggregateCommandMdAsync<IngredientAggregate, IngredientEvents, string> guid storage messageSenders "metadata" addIngredientType None
                     return result
                 }
                 
@@ -145,13 +146,13 @@ module PubSystem =
                 result {
                     let! ingredient = this.GetIngredient guid
                     let addMeasureType = IngredientCommands.AddMeasureType measureType
-                    let! result = runAggregateCommandMd<Ingredient, IngredientEvents, string> guid storage messageSenders "metadata" addMeasureType 
+                    let! result = runAggregateCommandMd<IngredientAggregate, IngredientEvents, string> guid storage messageSenders "metadata" addMeasureType 
                     return result
                 }     
             member this.AddMeasureTypeAsync ( guid: Guid, measureType: MeasureType ) =
                 taskResult {
                     let! ingredient = this.GetIngredient guid
                     let addMeasureType = IngredientCommands.AddMeasureType measureType
-                    let! result = runAggregateCommandMdAsync<Ingredient, IngredientEvents, string> guid storage messageSenders "metadata" addMeasureType None
+                    let! result = runAggregateCommandMdAsync<IngredientAggregate, IngredientEvents, string> guid storage messageSenders "metadata" addMeasureType None
                     return result
                 }     

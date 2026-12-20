@@ -2,6 +2,7 @@
 namespace Sharpino.Template.Models
 
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.Core
 open System.Text.Json
 open FsToolkit.ErrorHandling
@@ -13,13 +14,13 @@ type UserEvents =
     | TodoDetatched of TodoId
     | UserNoOp
     
-    interface Event<User> with
-        member this.Process user =
+    interface Event<UserAggregate> with
+        member this.Process (UserAggregate user) =
             match this with
-            | Renamed newName -> user.Rename newName
-            | TodoAssigned todoId -> user.AssignTodo todoId
-            | TodoDetatched todoId -> user.DetatchTodo todoId
-            | UserNoOp -> Ok user
+            | Renamed newName -> user.Rename newName |> Result.map UserAggregate
+            | TodoAssigned todoId -> user.AssignTodo todoId |> Result.map UserAggregate
+            | TodoDetatched todoId -> user.DetatchTodo todoId |> Result.map UserAggregate
+            | UserNoOp -> Ok (UserAggregate user)
 
     static member Deserialize (x: string): Result<UserEvents, string> =
         try

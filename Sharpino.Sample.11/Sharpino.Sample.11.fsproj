@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -10,17 +10,20 @@
     <Compile Include="Definitions.fs" />
     <Folder Include="Helpers\" />
     <Compile Include="Models/Course/Course.fs" />
-    <Compile Include="Models/Course/Events.fs" />
-    <Compile Include="Models/Course/Commands.fs" />
-    <Compile Include="Models/Course/Consumer.fs" />  
-    <Compile Include="Models/Student/Student.fs" />  
-    <Compile Include="Models/Student/Events.fs" />  
-    <Compile Include="Models/Student/Commands.fs" />
-    <Compile Include="Models/Student/Consumer.fs" />
+    <Compile Include="Models/Student/Student.fs" />
     <Compile Include="Models/Student2/Student2.fs" />
-    <Compile Include="Models/Student2/Events.fs" />
-    <Compile Include="Models/Student2/Commands.fs" />
-    <Compile Include="Models/Student2/Consumer.fs" />
+    <Compile Include="Infrastructure/Course/CoursePersistence.fs" />
+    <Compile Include="Infrastructure/Course/Events.fs" />
+    <Compile Include="Infrastructure/Course/Commands.fs" />
+    <Compile Include="Infrastructure/Course/Consumer.fs" />
+    <Compile Include="Infrastructure/Student/StudentPersistence.fs" />
+    <Compile Include="Infrastructure/Student/Events.fs" />
+    <Compile Include="Infrastructure/Student/Commands.fs" />
+    <Compile Include="Infrastructure/Student/Consumer.fs" />
+    <Compile Include="Infrastructure/Student2/Student2Persistence.fs" />
+    <Compile Include="Infrastructure/Student2/Events.fs" />
+    <Compile Include="Infrastructure/Student2/Commands.fs" />
+    <Compile Include="Infrastructure/Student2/Consumer.fs" />
     <Compile Include="CourseManager.fs" />
     <Compile Include="StudentsManager.fs" />
     <Compile Include="Tests.fs" />

@@ -58,13 +58,4 @@ module  Course =
                             }
                     }
             
-            static member Version = "_01"
-            static member StorageName = "_course"
-
-            static member Deserialize(x: byte[]): Result<Course, string> =
-                binarySerializer.Deserialize<Course> x
-
-            member this.Serialize =
-                binarySerializer.Serialize this
-            
    

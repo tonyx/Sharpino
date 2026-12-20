@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -13,8 +13,9 @@
   <ItemGroup>
     <Compile Include="Commons.fs" />
     <Compile Include="Models/Todo/Todo.fs" />
-    <Compile Include="Models/Todo/Events.fs" />
-    <Compile Include="Models/Todo/Commands.fs" />
+    <Compile Include="Infrastructure/Todo/TodoPersistence.fs" />
+    <Compile Include="Infrastructure/Todo/Events.fs" />
+    <Compile Include="Infrastructure/Todo/Commands.fs" />
     <Compile Include="TodoManager.fs" />
     <Compile Include="Tests.fs" />
     <Compile Include="Main.fs" />

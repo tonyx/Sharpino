@@ -20,6 +20,7 @@ open ShoppingCart.GoodEvents
 open ShoppingCart.GoodCommands
 open ShoppingCart.CartEvents
 open ShoppingCart.GoodsContainerEvents
+open ShoppingCart.Infrastructure
 
 open System
 open Sharpino.Storage
@@ -38,14 +39,14 @@ open Microsoft.Extensions.Hosting
 
 let setUp (eventStore: IEventStore<'F>) =
 
-    eventStore.Reset GoodsContainer.Version GoodsContainer.StorageName
-    eventStore.Reset Good.Version Good.StorageName
-    eventStore.ResetAggregateStream Good.Version Good.StorageName
+    eventStore.Reset GoodsContainerContext.Version GoodsContainerContext.StorageName
+    eventStore.Reset GoodAggregate.Version GoodAggregate.StorageName
+    eventStore.ResetAggregateStream GoodAggregate.Version GoodAggregate.StorageName
 
-    eventStore.Reset Cart.Version Cart.StorageName
-    eventStore.ResetAggregateStream Cart.Version Cart.StorageName
+    eventStore.Reset CartAggregate.Version CartAggregate.StorageName
+    eventStore.ResetAggregateStream CartAggregate.Version CartAggregate.StorageName
 
-    StateCache2<GoodsContainer>.Instance.Invalidate()
+    StateCache2<GoodsContainerContext>.Instance.Invalidate()
     AggregateCache3.Instance.Clear()
 
 Env.Load()
@@ -75,14 +76,14 @@ let goodConsumer =
     |> Seq.find (fun s -> s.GetType() = typeof<GoodConsumer>)
     :?> GoodConsumer
 
-goodConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Good, GoodEvents, string> eventStorePostgres)
+goodConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<GoodAggregate, GoodEvents, string> eventStorePostgres)
 
 let cartConsumer =
     host.Services.GetServices<IHostedService>()
     |> Seq.find (fun s -> s.GetType() = typeof<CartConsumer>)
     :?> CartConsumer
 
-cartConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Cart, CartEvents, string> eventStorePostgres)    
+cartConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<CartAggregate, CartEvents, string> eventStorePostgres)    
 
 let rabbitMqGoodsStateViewer = goodConsumer.GetAggregateState
 let rabbitMqCartStateViewer = cartConsumer.GetAggregateState
@@ -110,18 +111,18 @@ let rabbitMqmessageSender =
         )    
 #endif
 
-let jsonDbGoodsViewer = getAggregateStorageFreshStateViewer<Good, GoodEvents, string> eventStorePostgres
-let jsonDbCartViewer = getAggregateStorageFreshStateViewer<Cart, CartEvents, string> eventStorePostgres
-let jsonDbGoodsContainerViewer = getStorageFreshStateViewer<GoodsContainer, GoodsContainerEvents, string> eventStorePostgres
+let jsonDbGoodsViewer = getAggregateStorageFreshStateViewer<GoodAggregate, GoodEvents, string> eventStorePostgres
+let jsonDbCartViewer = getAggregateStorageFreshStateViewer<CartAggregate, CartEvents, string> eventStorePostgres
+let jsonDbGoodsContainerViewer = getStorageFreshStateViewer<GoodsContainerContext, GoodsContainerEvents, string> eventStorePostgres
 
 let jsonDbGoodsViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Good, GoodEvents, string> eventStorePostgres None id |> Async.AwaitTask |> Async.RunSynchronously
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<GoodAggregate, GoodEvents, string> eventStorePostgres None id |> Async.AwaitTask |> Async.RunSynchronously
 let jsonDbCartViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Cart, CartEvents, string> eventStorePostgres None id |> Async.AwaitTask |> Async.RunSynchronously
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<CartAggregate, CartEvents, string> eventStorePostgres None id |> Async.AwaitTask |> Async.RunSynchronously
 
-let jsonMemoryGoodsViewer = getAggregateStorageFreshStateViewer<Good, GoodEvents, string> eventStoreMemory
-let jsonMemoryCartViewer = getAggregateStorageFreshStateViewer<Cart, CartEvents, string> eventStoreMemory
-let jsonMemoryGoodsContainerViewer = getStorageFreshStateViewer<GoodsContainer, GoodsContainerEvents, string> eventStoreMemory
+let jsonMemoryGoodsViewer = getAggregateStorageFreshStateViewer<GoodAggregate, GoodEvents, string> eventStoreMemory
+let jsonMemoryCartViewer = getAggregateStorageFreshStateViewer<CartAggregate, CartEvents, string> eventStoreMemory
+let jsonMemoryGoodsContainerViewer = getStorageFreshStateViewer<GoodsContainerContext, GoodsContainerEvents, string> eventStoreMemory
 
 let setupPgEventStore () =
     setUp eventStorePostgres
@@ -572,15 +573,15 @@ let tests =
 
             Expect.isOk goodAdded "should be ok"
 
-            let addQuantityCommand:AggregateCommand<Good,GoodEvents> = GoodCommands.AddQuantity 1
+            let addQuantityCommand:AggregateCommand<GoodAggregate,GoodEvents> = GoodCommands.AddQuantity 1
 
             let undoer = addQuantityCommand.Undoer
             let firstShotUndoer = undoer |> Option.get
-            let undoerEvents = firstShotUndoer good goodsViewer
+            let undoerEvents = firstShotUndoer (GoodAggregate good) goodsViewer
             Expect.isOk undoerEvents "should be ok"
 
             System.Threading.Thread.Sleep(timeToWait)
-            let addQuantity = runAggregateCommand<Good, GoodEvents, string> good.Id eventStore messageSender addQuantityCommand
+            let addQuantity = runAggregateCommand<GoodAggregate, GoodEvents, string> good.Id eventStore messageSender addQuantityCommand
             Expect.isOk addQuantity "should be ok"
             Thread.Sleep(timeToWait)
             let goodRetrieved = supermarket.RetrieveGoodBypassingContainer good.Id |> Result.get
@@ -600,11 +601,11 @@ let tests =
 
             Expect.isOk goodAdded "should be ok"
 
-            let addQuantityCommand:AggregateCommand<Good,GoodEvents> = GoodCommands.AddQuantity 1
+            let addQuantityCommand:AggregateCommand<GoodAggregate,GoodEvents> = GoodCommands.AddQuantity 1
 
             let undoer = addQuantityCommand.Undoer
             let firstShotUndoer = undoer |> Option.get
-            let undoerEvents = firstShotUndoer good goodsViewer
+            let undoerEvents = firstShotUndoer (GoodAggregate good) goodsViewer
             Expect.isOk undoerEvents "should be ok"
 
             let undoerEvents' = undoerEvents |> Result.get
@@ -646,7 +647,7 @@ let tests =
                     {"AggregateId":"9cb9ce29-fcb0-4a41-82fb-9d6132d0492d","Message":{"Case":"Events","Item":{"InitEventId":740,"EndEventId":741,"Events":[{"Case":"QuantityRemoved","Item":1}]}}}
 
                 """
-            let deserializedMessage = jsonPSerializer.Deserialize<AggregateMessage<Good, GoodEvents>> sut
+            let deserializedMessage = jsonPSerializer.Deserialize<AggregateMessage<GoodAggregate, GoodEvents>> sut
             Expect.isOk deserializedMessage "should be ok"
 
         testCase "Sanitization How-To: Good stream with corrupted event is healed via GoodNoOp" <| fun _ ->
@@ -657,13 +658,13 @@ let tests =
             Expect.isOk added "should be ok"
 
             let pgStorage: IEventStore<string> = eventStorePostgres :> IEventStore<string>
-            let lastEventId = pgStorage.TryGetLastAggregateEventId Good.Version Good.StorageName good.Id |> Option.defaultValue 0
+            let lastEventId = pgStorage.TryGetLastAggregateEventId GoodAggregate.Version GoodAggregate.StorageName good.Id |> Option.defaultValue 0
             
             // Inject corrupt event into good aggregate stream
             let corruptJson = """{"Case":"InvalidGoodEvent","Item":123}"""
             let insertRes = 
                 pgStorage.AddAggregateEventsMd 
-                    lastEventId Good.Version Good.StorageName good.Id "corrupt test" [corruptJson]
+                    lastEventId GoodAggregate.Version GoodAggregate.StorageName good.Id "corrupt test" [corruptJson]
             Expect.isOk insertRes "Corrupt event inserted"
 
             // Unforgiving evolve fails
@@ -673,7 +674,7 @@ let tests =
 
             // Run aggregate sanitization using GoodNoOp
             let sanitizeRes = 
-                Sharpino.Sanitizer.sanitizeAggregateStream<Good, GoodEvents, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<GoodAggregate, GoodEvents, string>
                     pgStorage
                     good.Id
                     GoodEvents.GoodNoOp

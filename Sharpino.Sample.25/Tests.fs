@@ -11,6 +11,7 @@ open Sharpino.Cache
 open Sharpino.CommandHandler
 open Sharpino.Template
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open FsToolkit.ErrorHandling
 open Sharpino.Storage
 open System.Text.Json
@@ -30,13 +31,13 @@ let connection =
 let pgEventStore = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Todo.Version Todo.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Todo.Version Todo.StorageName |> ignore
+    pgEventStore.Reset TodoAggregate.Version TodoAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream TodoAggregate.Version TodoAggregate.StorageName |> ignore
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
 let todoViewer =
-    getAggregateStorageFreshStateViewer<Todo, TodoEvents, string> pgEventStore
+    getAggregateStorageFreshStateViewer<TodoAggregate, TodoEvents, string> pgEventStore
 
 
 type TodoV2 =
@@ -266,23 +267,24 @@ let tests =
                   let sensibleDataSubstitution =
                       fun (s: string) ->
                           result {
-                              let! deserSnapshot = s |> Todo.Deserialize
+                              let! (TodoAggregate deserSnapshot) = s |> TodoAggregate.Deserialize
 
                               let replaced =
                                   { deserSnapshot with
                                       PrivateData = "hidden by GDPR" }
+                                  |> TodoAggregate
 
                               return replaced.Serialize
                           }
 
                   let obfuscateSnapshots =
                       (pgEventStore :> IEventStore<string>).GDPRPartialUpdateSnapshots
-                          Todo.Version
-                          Todo.StorageName
-                          todoWithSensibleData.Id
+                          TodoAggregate.Version
+                          TodoAggregate.StorageName
+                          todoWithSensibleData.TodoId.Value
                           sensibleDataSubstitution
 
-                  let cacheInvalidated = AggregateCache3.Instance.Clean todoWithSensibleData.Id
+                  let cacheInvalidated = AggregateCache3.Instance.Clean todoWithSensibleData.TodoId.Value
                   let state = todoManager.GetTodo todoWithSensibleData.TodoId
                   Expect.isOk state "should be ok"
                   Expect.equal state.OkValue.PrivateData "hidden by GDPR" "error in updating private data"
@@ -303,11 +305,12 @@ let tests =
                   let sensibleDataSubstitution =
                       fun (s: string) ->
                           result {
-                              let! deserSnapshot = s |> Todo.Deserialize
+                              let! (TodoAggregate deserSnapshot) = s |> TodoAggregate.Deserialize
 
                               let replaced =
                                   { deserSnapshot with
                                       PrivateData = "hidden by GDPR" }
+                                  |> TodoAggregate
 
                               return replaced.Serialize
                           }
@@ -315,13 +318,13 @@ let tests =
                   let! obfuscateSnapshots =
                       (pgEventStore :> IEventStore<string>)
                           .GDPRPartialUpdateSnapshotsAsync(
-                              Todo.Version,
-                              Todo.StorageName,
-                              todoWithSensibleData.Id,
+                              TodoAggregate.Version,
+                              TodoAggregate.StorageName,
+                              todoWithSensibleData.TodoId.Value,
                               sensibleDataSubstitution
                           )
 
-                  let cacheInvalidated = AggregateCache3.Instance.Clean todoWithSensibleData.Id
+                  let cacheInvalidated = AggregateCache3.Instance.Clean todoWithSensibleData.TodoId.Value
                   let state = todoManager.GetTodo todoWithSensibleData.TodoId
                   Expect.isOk state "should be ok"
                   Expect.equal state.OkValue.PrivateData "hidden by GDPR" "error in updating private data"
@@ -349,8 +352,8 @@ let tests =
                   // 3. Perform bulk snapshot upcast
                   let! upcastResult =
                       (pgEventStore :> IEventStore<string>).BulkSnapshotsUpcast(
-                          Todo.Version,
-                          Todo.StorageName,
+                          TodoAggregate.Version,
+                          TodoAggregate.StorageName,
                           upcasterLambda
                       )
 
@@ -358,10 +361,10 @@ let tests =
                   Expect.equal upcastResult.OkValue 1 "exactly 1 snapshot should have been upcasted"
 
                   // Clean cache so it re-reads from the DB
-                  let cacheInvalidated = AggregateCache3.Instance.Clean todoV1.Id
+                  let cacheInvalidated = AggregateCache3.Instance.Clean todoV1.TodoId.Value
 
                   // 4. Verify upcast: retrieve the snapshot and confirm it has the new format
-                  let lastSnapResult = (pgEventStore :> IEventStore<string>).TryGetLastAggregateSnapshot Todo.Version Todo.StorageName todoV1.Id
+                  let lastSnapResult = (pgEventStore :> IEventStore<string>).TryGetLastAggregateSnapshot TodoAggregate.Version TodoAggregate.StorageName todoV1.TodoId.Value
                   Expect.isOk lastSnapResult "should successfully fetch aggregate snapshot"
                   
                   let _, snapJson = lastSnapResult.OkValue
@@ -372,14 +375,14 @@ let tests =
                   // 5. Ensure Idempotency: run the bulk upcast again
                   let! upcastResult2 =
                       (pgEventStore :> IEventStore<string>).BulkSnapshotsUpcast(
-                          Todo.Version,
-                          Todo.StorageName,
+                          TodoAggregate.Version,
+                          TodoAggregate.StorageName,
                           upcasterLambda
                       )
                   Expect.isOk upcastResult2 "second bulk upcast should succeed"
 
                   // Verify the snapshot is still correct and has the V2 tag
-                  let lastSnapResult2 = (pgEventStore :> IEventStore<string>).TryGetLastAggregateSnapshot Todo.Version Todo.StorageName todoV1.Id
+                  let lastSnapResult2 = (pgEventStore :> IEventStore<string>).TryGetLastAggregateSnapshot TodoAggregate.Version TodoAggregate.StorageName todoV1.TodoId.Value
                   let _, snapJson2 = lastSnapResult2.OkValue
                   let decodedV2_2 = TodoV2.DeserializeV2 snapJson2
                   Expect.isOk decodedV2_2 "should be able to deserialize upcasted snapshot as V2 again"
@@ -396,21 +399,21 @@ let tests =
 
               // Inject an invalid/corrupted event directly into todo stream
               let invalidEvent = """{"BadEvent":{"invalid": 123}}"""
-              let injectRes = (pgEventStore :> IEventStore<string>).AddAggregateEventsMd 0 Todo.Version Todo.StorageName learnFSharp.Id "test" [invalidEvent]
+              let injectRes = (pgEventStore :> IEventStore<string>).AddAggregateEventsMd 0 TodoAggregate.Version TodoAggregate.StorageName learnFSharp.TodoId.Value "test" [invalidEvent]
               Expect.isOk injectRes "Injected raw event"
 
               // Invalidate cache
-              AggregateCache3.Instance.Clean learnFSharp.Id
+              AggregateCache3.Instance.Clean learnFSharp.TodoId.Value
 
               // Replay/State retrieval must now FAIL under strict unforgiving evolve
-              let stateBefore = todoViewer learnFSharp.Id
+              let stateBefore = todoViewer learnFSharp.TodoId.Value
               Expect.isError stateBefore "Unforgiving evolve halts on invalid event"
 
               // Execute Sanitization using TodoNoOp
               let sanitizeRes =
-                  Sharpino.Sanitizer.sanitizeAggregateStream<Todo, TodoEvents, string>
+                  Sharpino.Sanitizer.sanitizeAggregateStream<TodoAggregate, TodoEvents, string>
                       (pgEventStore :> IEventStore<string>)
-                      learnFSharp.Id
+                      learnFSharp.TodoId.Value
                       TodoNoOp
                       None
               Expect.isOk sanitizeRes "Sanitization should succeed"
@@ -419,9 +422,9 @@ let tests =
               Expect.equal report.Actions.Length 1 "Exactly 1 corrupted event was patched to TodoNoOp"
 
               // Verify: Todo state now evolves cleanly!
-              let stateAfter = todoViewer learnFSharp.Id
+              let stateAfter = todoViewer learnFSharp.TodoId.Value
               Expect.isOk stateAfter "Todo must evolve cleanly after sanitization"
-              let (_, healedTodo) = stateAfter |> Result.get
+              let (_, TodoAggregate healedTodo) = stateAfter |> Result.get
               Expect.equal healedTodo.Text "Learn F#" "Healed todo retains valid state"
 
           ]

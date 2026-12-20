@@ -37,15 +37,4 @@ module Teacher =
                         Courses = this.Courses |> List.filter (fun x -> x <> courseId)
             }
             |> Ok
-            
-        static member Version = "_01"
-        static member StorageName = "_teacher"
-        
-        static member Deserialize (json: string) =
-            json
-            |> jsonPSerializer.Deserialize<Teacher>
-       
-        member this.Serialize =
-            this
-            |> jsonPSerializer.Serialize
        

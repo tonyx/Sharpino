@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,17 +9,20 @@
   <ItemGroup>
     <Compile Include="Commons.fs" />
     <Compile Include="Ingredients/Ingredient.fs" />
-    <Compile Include="Ingredients/Events.fs" />
-    <Compile Include="Ingredients/Commands.fs" />
-    <Compile Include="Ingredients\Consumer.fs" />
     <Compile Include="Dishes/Dish.fs" />
-    <Compile Include="Dishes/Events.fs" />
-    <Compile Include="Dishes/Commands.fs" />
-    <Compile Include="Dishes/Consumer.fs" />
     <Compile Include="Suppliers/Supplier.fs" />
-    <Compile Include="Suppliers/Events.fs" />
-    <Compile Include="Suppliers/Command.fs" />
-    <Compile Include="Suppliers/Consumer.fs" />
+    <Compile Include="Infrastructure/Ingredients/IngredientPersistence.fs" />
+    <Compile Include="Infrastructure/Ingredients/Events.fs" />
+    <Compile Include="Infrastructure/Ingredients/Commands.fs" />
+    <Compile Include="Infrastructure/Ingredients/Consumer.fs" />
+    <Compile Include="Infrastructure/Dishes/DishPersistence.fs" />
+    <Compile Include="Infrastructure/Dishes/Events.fs" />
+    <Compile Include="Infrastructure/Dishes/Commands.fs" />
+    <Compile Include="Infrastructure/Dishes/Consumer.fs" />
+    <Compile Include="Infrastructure/Suppliers/SupplierPersistence.fs" />
+    <Compile Include="Infrastructure/Suppliers/Events.fs" />
+    <Compile Include="Infrastructure/Suppliers/Command.fs" />
+    <Compile Include="Infrastructure/Suppliers/Consumer.fs" />
     <Compile Include="Details.fs" />
     <Compile Include="PubSystem.fs" />
   </ItemGroup> 

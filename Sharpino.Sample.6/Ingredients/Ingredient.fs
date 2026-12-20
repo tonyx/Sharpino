@@ -83,16 +83,5 @@ open System
                     |> Result.ofBool "Measure type does not exists"
                 let newMeasureTypes = this.MeasureTypes |> List.filter (fun x -> x <> measureType)
                 return Ingredient(this.Id, this.Name, this.IngredientTypes, newMeasureTypes)
-            }    
-        
-        member this.Serialize =
-            this 
-            |> serializer.Serialize
-        static member Deserialize json =
-            serializer.Deserialize<Ingredient> json
-
-        static member StorageName =
-            "_ingredient"
-        static member Version =
-            "_01"
+            }
 

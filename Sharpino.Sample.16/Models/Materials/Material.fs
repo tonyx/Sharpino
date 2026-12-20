@@ -32,16 +32,4 @@ open System
                 {
                     return { this with Availability = this.Availability.Add quantity }
                 }
-                
-        // ----
-        
-        member this.Id = this.MaterialId.Value
-        static member StorageName = "_Materials"
-        static member Version = "_01"
-        
-        member this.Serialize =
-            JsonUtils.serializeJson this
-        
-        static member Deserialize (data: string) =
-            JsonUtils.DeserializeJson<Material> data
         

@@ -23,18 +23,4 @@ module Student =
         member this.Rename newName =
             { this with Name = newName } |> Ok
         
-        member this.Id = this.StudentId.Id
-        static member Version = "_01"
-        static member StorageName = "_Student"
-        
-        static member Deserialize (x: string): Result<Student, string> =
-            try
-                let student = JsonSerializer.Deserialize<Student> (x, jsonOptions)
-                Ok student
-            with
-                | ex -> Error ex.Message
-        
-        member this.Serialize =
-            JsonSerializer.Serialize (this, jsonOptions)
-        
             

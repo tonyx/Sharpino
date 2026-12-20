@@ -9,6 +9,7 @@ open Tonyx.SeatsBooking.StadiumEvents
 open Tonyx.SeatsBooking.StadiumCommands
 open Tonyx.SeatsBooking.RowAggregateEvent
 open Tonyx.SeatsBooking.RowAggregateCommand
+open Tonyx.SeatsBooking.Infrastructure
 
 open Tonyx.SeatsBooking
 open Entities
@@ -30,7 +31,7 @@ module StorageStadiumBookingSystem =
                 ValueTask.CompletedTask
 
     type StadiumBookingSystem
-        (eventStore: IEventStore<string>, messageSenders: MessageSenders, stadiumStateViewer: AggregateViewer<Stadium>, rowStateViewer: AggregateViewer<SeatsRow>) =
+        (eventStore: IEventStore<string>, messageSenders: MessageSenders, stadiumStateViewer: AggregateViewer<StadiumAggregate>, rowStateViewer: AggregateViewer<SeatsRowAggregate>) =
 
         let createInstance =
             taskResult {
@@ -40,7 +41,7 @@ module StorageStadiumBookingSystem =
                     return () 
                 | Error _ ->
                     let createStadium = Stadium([])
-                    let! create = runInitAsync<Stadium, StadiumEvent, string> eventStore MessageSenders.NoSender createStadium None
+                    let! create = runInitAsync<StadiumAggregate, StadiumEvent, string> eventStore MessageSenders.NoSender (StadiumAggregate createStadium) None
                     return create
                 }
 
@@ -50,14 +51,14 @@ module StorageStadiumBookingSystem =
             |> Async.RunSynchronously
             |> ignore
         new (eventStore: IEventStore<string>) =
-            StadiumBookingSystem(eventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Stadium, StadiumEvent, string > eventStore, getAggregateStorageFreshStateViewer<SeatsRow, RowAggregateEvent, string> eventStore)
+            StadiumBookingSystem(eventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<StadiumAggregate, StadiumEvent, string > eventStore, getAggregateStorageFreshStateViewer<SeatsRowAggregate, RowAggregateEvent, string> eventStore)
         new (eventStore: IEventStore<string>, messageSenders: MessageSenders) =
-            StadiumBookingSystem(eventStore, messageSenders, getAggregateStorageFreshStateViewer<Stadium, StadiumEvent, string > eventStore, getAggregateStorageFreshStateViewer<SeatsRow, RowAggregateEvent, string> eventStore)
+            StadiumBookingSystem(eventStore, messageSenders, getAggregateStorageFreshStateViewer<StadiumAggregate, StadiumEvent, string > eventStore, getAggregateStorageFreshStateViewer<SeatsRowAggregate, RowAggregateEvent, string> eventStore)
         
         member this.AddRow (row: SeatsRow) =
              result {
                 let addRowReference = StadiumCommand.AddRowReference row.Id
-                let! result = runInitAndAggregateCommand<Stadium, StadiumEvent, SeatsRow, string> Stadium.UniqueStadiumId eventStore messageSenders row addRowReference
+                let! result = runInitAndAggregateCommand<StadiumAggregate, StadiumEvent, SeatsRowAggregate, string> Stadium.UniqueStadiumId eventStore messageSenders (SeatsRowAggregate row) addRowReference
                 return result
             }
 
@@ -65,7 +66,7 @@ module StorageStadiumBookingSystem =
             result {
                 let bookSeat = RowAggregateCommand.BookSeats booking
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders bookSeat
                 return result
             }
@@ -74,14 +75,14 @@ module StorageStadiumBookingSystem =
             result {
                 let bookSeatsCommands =
                     rowsAndBookings
-                    |>> fun (_, booking) -> (BookSeats booking)  :> AggregateCommand<SeatsRow, RowAggregateEvent>
+                    |>> fun (_, booking) -> (BookSeats booking)  :> AggregateCommand<SeatsRowAggregate, RowAggregateEvent>
                 let rowIDs = rowsAndBookings |>> fst
                 // todo: should consider the total number of seats
                 let! mustBeLessThanThreeRows =
                     rowsAndBookings.Length < 3
                     |> Result.ofBool "Can only book up to 2 rows at a time"
                 let! result =
-                    runNAggregateCommands<SeatsRow, RowAggregateEvent, string>
+                    runNAggregateCommands<SeatsRowAggregate, RowAggregateEvent, string>
                         rowIDs
                         eventStore
                         messageSenders
@@ -91,12 +92,12 @@ module StorageStadiumBookingSystem =
 
         member this.GetRow id =
             result {
-                let! (_, rowState) = rowStateViewer id
+                let! (_, SeatsRowAggregate rowState) = rowStateViewer id
                 return rowState
             }
         member this.GetSeatsRowTO (id: Guid) =
             result {
-                let! (_, rowState) = rowStateViewer id
+                let! (_, SeatsRowAggregate rowState) = rowStateViewer id
                 return rowState.ToSeatsRowTO ()
             }
 
@@ -107,7 +108,7 @@ module StorageStadiumBookingSystem =
                 let addSeat =
                     RowAggregateCommand.AddSeat {seat with RowId = rowId |> Some}
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders addSeat
                 return result
             }
@@ -119,7 +120,7 @@ module StorageStadiumBookingSystem =
                 let removeSeat =
                     RowAggregateCommand.RemoveSeat seat
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders removeSeat
                 return result
             }
@@ -128,7 +129,7 @@ module StorageStadiumBookingSystem =
             result {
                 let addSeats = RowAggregateCommand.AddSeats seats
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders addSeats
                 return result
             }
@@ -137,10 +138,10 @@ module StorageStadiumBookingSystem =
             result {
                 let addSeatsCommands =
                     rowAndSeats
-                    |>> fun (_, seats) -> (AddSeats seats):> AggregateCommand<SeatsRow, RowAggregateEvent>
+                    |>> fun (_, seats) -> (AddSeats seats):> AggregateCommand<SeatsRowAggregate, RowAggregateEvent>
                 let rowIDs = rowAndSeats |>> fst
                 let! result =
-                    runNAggregateCommands<SeatsRow, RowAggregateEvent, string>
+                    runNAggregateCommands<SeatsRowAggregate, RowAggregateEvent, string>
                         rowIDs
                         eventStore
                         messageSenders
@@ -150,7 +151,7 @@ module StorageStadiumBookingSystem =
 
         member this.GetAllRowsSeatsTo () =
             result {
-                let! (_, stadiumState) = stadiumStateViewer Stadium.UniqueStadiumId
+                let! (_, StadiumAggregate stadiumState) = stadiumStateViewer Stadium.UniqueStadiumId
                 let rowReferences = stadiumState.GetRowReferences ()
                 let! rowsTos =
                     rowReferences
@@ -160,7 +161,7 @@ module StorageStadiumBookingSystem =
 
         member this.GetAllRowReferences () =
             result {
-                let! (_, stadiumState) = stadiumStateViewer Stadium.UniqueStadiumId
+                let! (_, StadiumAggregate stadiumState) = stadiumStateViewer Stadium.UniqueStadiumId
                 return stadiumState.GetRowReferences ()
             }
         
@@ -169,7 +170,7 @@ module StorageStadiumBookingSystem =
             let addInvariant = RowAggregateCommand.AddInvariant invariant
             result {
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders addInvariant
                 return result
             }
@@ -178,7 +179,7 @@ module StorageStadiumBookingSystem =
             let removeInvariant = RowAggregateCommand.RemoveInvariant invariant
             result {
                 let! result =
-                    runAggregateCommand<SeatsRow, RowAggregateEvent, string>
+                    runAggregateCommand<SeatsRowAggregate, RowAggregateEvent, string>
                         rowId eventStore messageSenders removeInvariant
                 return result
             }

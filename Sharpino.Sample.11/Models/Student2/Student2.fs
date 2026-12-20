@@ -61,16 +61,3 @@ module Student2 =
                         }
                 }
             
-        static member Version = "_01"
-        static member StorageName = "_student2"
-        
-        static member Deserialize(x: string) =
-            try
-                JsonSerializer.Deserialize<Student2> (x, jsonOptions) |> Ok
-            with
-            | ex ->
-                Error (ex.Message)
-                
-        member this.Serialize =
-            JsonSerializer.Serialize (this, jsonOptions)
-            

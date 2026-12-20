@@ -45,12 +45,4 @@ module Cart =
                 return     
                     { this with Goods = this.Goods.Remove goodRef }
             }
-
-        static member StorageName = "_cart" 
-        static member Version = "_01"
-        static member SnapshotsInterval = 15
-        static member Deserialize  x =
-            jsonPSerializer.Deserialize<Cart> x
-        member this.Serialize =
-            jsonPSerializer.Serialize this
         

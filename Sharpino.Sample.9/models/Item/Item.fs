@@ -50,13 +50,5 @@ module Item =
                             this
                                 with ReferencesCounter = this.ReferencesCounter - i
                         }
-                }
-            
-        static member Version = "_01"
-        static member StorageName = "_item"
-        member this.Serialize =
-            this
-            |> jsonPSerializer.Serialize
-        static member Deserialize (json: string) =
-            jsonPSerializer.Deserialize<Item> json    
+                }    
        

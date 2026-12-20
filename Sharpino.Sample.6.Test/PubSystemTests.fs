@@ -15,6 +15,7 @@ open Tonyx.Sharpino.Pub
 open Tonyx.Sharpino.Pub.DishConsumer
 open Tonyx.Sharpino.Pub.IngredientConsumer
 open Tonyx.Sharpino.Pub.Supplier
+open Tonyx.Sharpino.Pub.Infrastructure
 open System
 open Sharpino.Cache
 open DotNetEnv
@@ -49,21 +50,21 @@ let dishConsumer =
     |> Seq.find (fun s -> s.GetType() = typeof<DishConsumer>)
     :?> DishConsumer
 
-dishConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Dish, DishEvents, string> pgEventStore)    
+dishConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<DishAggregate, DishEvents, string> pgEventStore)    
 
 let ingredientConsumer =
     host.Services.GetServices<IHostedService>()
     |> Seq.find (fun s -> s.GetType() = typeof<IngredientConsumer>)
     :?> IngredientConsumer
 
-ingredientConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> pgEventStore)    
+ingredientConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> pgEventStore)    
 
 let supplierConsumer =
     host.Services.GetServices<IHostedService>()
     |> Seq.find (fun s -> s.GetType() = typeof<SupplierConsumer>)
     :?> SupplierConsumer
 
-supplierConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Supplier, SupplierEvents, string> pgEventStore)
+supplierConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<SupplierAggregate, SupplierEvents, string> pgEventStore)
 
 let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
 
@@ -93,12 +94,12 @@ let rabbitMQmessageSender =
 let tests =
     
     let setUp () =
-        memEventStore.ResetAggregateStream Ingredient.Version Ingredient.StorageName
-        memEventStore.ResetAggregateStream Dish.Version Dish.StorageName
-        memEventStore.ResetAggregateStream Supplier.Version Supplier.StorageName
-        pgEventStore.ResetAggregateStream Ingredient.Version Ingredient.StorageName
-        pgEventStore.ResetAggregateStream Dish.Version Dish.StorageName
-        pgEventStore.ResetAggregateStream Supplier.Version Supplier.StorageName
+        memEventStore.ResetAggregateStream IngredientAggregate.Version IngredientAggregate.StorageName
+        memEventStore.ResetAggregateStream DishAggregate.Version DishAggregate.StorageName
+        memEventStore.ResetAggregateStream SupplierAggregate.Version SupplierAggregate.StorageName
+        pgEventStore.ResetAggregateStream IngredientAggregate.Version IngredientAggregate.StorageName
+        pgEventStore.ResetAggregateStream DishAggregate.Version DishAggregate.StorageName
+        pgEventStore.ResetAggregateStream SupplierAggregate.Version SupplierAggregate.StorageName
         AggregateCache3.Instance.Clear ()
         DetailsCache.Instance.Clear ()
         
@@ -108,11 +109,11 @@ let tests =
                 ValueTask.CompletedTask
     let storages = [
          #if RABBITMQ
-            PubSystem.PubSystem(pgEventStore, rabbitMQmessageSender, getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> pgEventStore), pgEventStore, rabbitMQmessageSender, 100, 0
+            PubSystem.PubSystem(pgEventStore, rabbitMQmessageSender, getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> pgEventStore), pgEventStore, rabbitMQmessageSender, 100, 0
          #else
-            PubSystem.PubSystem(pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> pgEventStore), pgEventStore, emptyMessageSender, 0, 0
+            PubSystem.PubSystem(pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> pgEventStore), pgEventStore, emptyMessageSender, 0, 0
             PubSystem.PubSystem
-                (pgEventStore, MessageSenders.NoSender, (fun (id: Guid) -> (getAggregateStorageFreshStateViewerAsync<Ingredient, IngredientEvents, string> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously |> Result.map (fun (eventId, state) -> (eventId, state :?> Ingredient))))),
+                (pgEventStore, MessageSenders.NoSender, (fun (id: Guid) -> (getAggregateStorageFreshStateViewerAsync<IngredientAggregate, IngredientEvents, string> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously))),
                  pgEventStore, emptyMessageSender, 0, 100
          #endif
     ]
@@ -295,27 +296,27 @@ let tests =
             
         testCase "Sanitization How-To: Dish stream with corrupted event is healed via DishNoOp" <| fun _ ->
             setUp ()
-            let pubSystemPg = PubSystem.PubSystem(pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Ingredient, IngredientEvents, string> pgEventStore)
+            let pubSystemPg = PubSystem.PubSystem(pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<IngredientAggregate, IngredientEvents, string> pgEventStore)
             let dish = Dish(Guid.NewGuid(), "pizza margherita", [])
             let addDish = pubSystemPg.AddDish dish
             Expect.isOk addDish "dish added"
 
             // Inject an invalid/corrupted event directly into dish stream
             let invalidEvent = """{"BadEvent":{"invalid": 123}}"""
-            let injectRes = pgEventStore.AddAggregateEventsMd 0 Dish.Version Dish.StorageName dish.Id "test" [invalidEvent]
+            let injectRes = pgEventStore.AddAggregateEventsMd 0 DishAggregate.Version DishAggregate.StorageName dish.Id "test" [invalidEvent]
             Expect.isOk injectRes "Injected raw event"
 
             // Invalidate cache so viewer is forced to replay from event store
             AggregateCache3.Instance.Clean dish.Id
 
             // Replay/State retrieval must now FAIL under strict unforgiving evolve
-            let viewer = getAggregateStorageFreshStateViewer<Dish, DishEvents, string> pgEventStore
+            let viewer = getAggregateStorageFreshStateViewer<DishAggregate, DishEvents, string> pgEventStore
             let stateBefore = viewer dish.Id
             Expect.isError stateBefore "Unforgiving evolve halts on invalid event"
 
             // Execute Sanitization using DishNoOp
             let sanitizeRes =
-                Sharpino.Sanitizer.sanitizeAggregateStream<Dish, DishEvents, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<DishAggregate, DishEvents, string>
                     pgEventStore
                     dish.Id
                     DishNoOp
@@ -328,7 +329,7 @@ let tests =
             // Verify: Dish state now evolves cleanly!
             let stateAfter = viewer dish.Id
             Expect.isOk stateAfter "Dish must evolve cleanly after sanitization"
-            let (_, healedDish) = stateAfter |> Result.get
+            let (_, DishAggregate healedDish) = stateAfter |> Result.get
             Expect.equal healedDish.Name "pizza margherita" "Healed dish retains valid state"
     ]
     |> testSequenced

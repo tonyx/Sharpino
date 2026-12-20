@@ -3,6 +3,7 @@ module Main
 open System
 open Sharpino.Template.Models
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.Template.TodosManager
 open Sharpino
 open Sharpino.Storage
@@ -25,8 +26,8 @@ let main argv =
         $"Password={password}"
 
     let pgEventStore = PgStorage.PgEventStore connection
-    let todoViewer = getAggregateStorageFreshStateViewer<Todo, TodoEvents, string> pgEventStore
-    let userViewer = getAggregateStorageFreshStateViewer<User, UserEvents, string> pgEventStore
+    let todoViewer = getAggregateStorageFreshStateViewer<TodoAggregate, TodoEvents, string> pgEventStore
+    let userViewer = getAggregateStorageFreshStateViewer<UserAggregate, UserEvents, string> pgEventStore
 
     let manager = TodoManager(MessageSenders.NoSender, pgEventStore, todoViewer, userViewer)
 
@@ -51,19 +52,19 @@ let main argv =
     // Helper: fetch and print all todos, return them
     let listUsers () : User list =
         // StateView gets all users from the event store
-        match StateView.getAggregateStatesInATimeInterval<User, UserEvents, string> pgEventStore DateTime.MinValue DateTime.MaxValue with
+        match StateView.getAggregateStatesInATimeInterval<UserAggregate, UserEvents, string> pgEventStore DateTime.MinValue DateTime.MaxValue with
         | Error err ->
             printfn "Error fetching users: %s" err
             []
         | Ok users ->
-            let userList = users |> List.map snd
+            let userList = users |> List.map (fun (_, UserAggregate u) -> u)
             if userList.IsEmpty then
                 printfn "  (no users yet)"
             else
                 userList
                 |> List.iteri (fun i (u: User) ->
                     let todoCount = u.Todos.Length
-                    printfn "  %d) [%s] %s (Todos: %d)" (i + 1) (u.Id.ToString("D").Substring(0, 8)) u.Name todoCount)
+                    printfn "  %d) [%s] %s (Todos: %d)" (i + 1) (u.UserId.Value.ToString("D").Substring(0, 8)) u.Name todoCount)
             userList
 
     let listTodos () : Todo list =
@@ -77,7 +78,7 @@ let main argv =
             else
                 todos
                 |> List.iteri (fun i (t: Todo) ->
-                    printfn "  %d) [%s] %s" (i + 1) (t.Id.ToString("D").Substring(0, 8)) t.Text)
+                    printfn "  %d) [%s] %s" (i + 1) (t.TodoId.Value.ToString("D").Substring(0, 8)) t.Text)
             todos
 
     let rec loop () =
@@ -131,7 +132,7 @@ let main argv =
                     printf "Enter new name for '%s': " selected.Text
                     let newName = Console.ReadLine()
                     if not (String.IsNullOrWhiteSpace newName) then
-                        match manager.RenameTodo (TodoId selected.Id) newName with
+                        match manager.RenameTodo selected.TodoId newName with
                         | Ok _    -> printfn "[%s] Renamed to '%s' successfully." (DateTime.Now.ToString("HH:mm:ss")) newName
                         | Error e -> printfn "Rename failed: %s" e
             loop ()
@@ -152,10 +153,10 @@ let main argv =
             users |> List.iter (fun u ->
                 if u.Todos.Length > 0 then
                     printfn "  User %s's Todos:" u.Name
-                    match manager.GetUserDetails (UserId u.Id) with
+                    match manager.GetUserDetails u.UserId with
                     | Ok details ->
                         details.Todos |> List.iter (fun t ->
-                            printfn "    - [%s] %s" (t.Id.ToString("D").Substring(0, 8)) t.Text
+                            printfn "    - [%s] %s" (t.TodoId.Value.ToString("D").Substring(0, 8)) t.Text
                         )
                     | Error err -> printfn "    (Error fetching details: %s)" err
             )
@@ -176,7 +177,7 @@ let main argv =
                         match Int32.TryParse(Console.ReadLine()) with
                         | true, tIdx when tIdx >= 1 && tIdx <= todos.Length ->
                             let t = todos.[tIdx - 1]
-                            match manager.AssignTodo (UserId u.Id) (TodoId t.Id) with
+                            match manager.AssignTodo u.UserId t.TodoId with
                             | Ok _ -> printfn "Assigned Todo '%s' to User '%s'." t.Text u.Name
                             | Error e -> printfn "Error assigning Todo: %s" e
                         | _ -> printfn "Invalid Todo selection."
@@ -196,18 +197,18 @@ let main argv =
                     else
                         printfn "\nSelect Todo to detach:"
                         let userTodos = 
-                            manager.GetUserDetails (UserId u.Id) 
+                            manager.GetUserDetails u.UserId 
                             |> Result.map (fun d -> d.Todos) 
                             |> Result.defaultValue []
                         
                         userTodos |> List.iteri (fun i t -> 
-                            printfn "  %d) [%s] %s" (i + 1) (t.Id.ToString("D").Substring(0, 8)) t.Text)
+                            printfn "  %d) [%s] %s" (i + 1) (t.TodoId.Value.ToString("D").Substring(0, 8)) t.Text)
                             
                         printf "Todo number: "
                         match Int32.TryParse(Console.ReadLine()) with
                         | true, tIdx when tIdx >= 1 && tIdx <= userTodos.Length ->
                             let t = userTodos.[tIdx - 1]
-                            match manager.DetachTodo (UserId u.Id) (TodoId t.Id) with
+                            match manager.DetachTodo u.UserId t.TodoId with
                             | Ok _ -> printfn "Detached Todo '%s' from User '%s'." t.Text u.Name
                             | Error e -> printfn "Error detaching Todo: %s" e
                         | _ -> printfn "Invalid Todo selection."
@@ -225,7 +226,7 @@ let main argv =
                     printf "Enter new name for '%s': " selected.Name
                     let newName = Console.ReadLine()
                     if not (String.IsNullOrWhiteSpace newName) then
-                        match manager.RenameUser (UserId selected.Id) newName with
+                        match manager.RenameUser selected.UserId newName with
                         | Ok _    -> printfn "[%s] Renamed to '%s' successfully." (DateTime.Now.ToString("HH:mm:ss")) newName
                         | Error e -> printfn "Rename failed: %s" e
                 | _ -> printfn "Invalid User selection."

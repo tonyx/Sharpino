@@ -14,6 +14,7 @@ open Sharpino.Sample._11.Definitions
 open Sharpino.Sample._11.Student
 open Sharpino.Sample._11.StudentEvents
 open Sharpino.Sample._11.StudentCommands
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Storage
 open Sharpino
 open System
@@ -22,46 +23,46 @@ module CourseManager =
     type CourseManager
         (
             eventStore: IEventStore<string>,
-            courseViewer: AggregateViewer<Course>,
-            studentViewer: AggregateViewer<Student>,
+            courseViewer: AggregateViewer<CourseAggregate>,
+            studentViewer: AggregateViewer<StudentAggregate>,
             messageSenders: MessageSenders,
-            allStudentsAggregateStatesViewer: unit -> Result<(Definitions.EventId * Student) list, string>
+            allStudentsAggregateStatesViewer: unit -> Result<(Definitions.EventId * StudentAggregate) list, string>
         )
         =
         member this.AddStudent (student: Student) =
             result
                 {
                     return!
-                        runInit<Student, StudentEvents, string>
+                        runInit<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                 }
         
         member this.AddMultipleStudents (students: Student[]) =
             result
                 {
                     return!
-                        runMultipleInit<Student, StudentEvents, string>
+                        runMultipleInit<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        students
+                        (students |> Array.map StudentAggregate)
                 }
         
         member this.AddMultipleCourses (courses: Course[]) =
             result
                 {
                     return!
-                        runMultipleInit<Course, CourseEvents, string>
+                        runMultipleInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        courses
+                        (courses |> Array.map CourseAggregate)
                 }        
         
         member this.GetStudent (id: StudentId)  =
             result
                 {
-                    let! _, student = studentViewer id.Id
+                    let! _, StudentAggregate student = studentViewer id.Id
                     return student
                 }
         
@@ -71,7 +72,7 @@ module CourseManager =
                     let!
                         students =
                             ids
-                            |> List.traverseResultM (fun id -> studentViewer id.Id |> Result.map snd)
+                            |> List.traverseResultM (fun id -> studentViewer id.Id |> Result.map (snd >> fun (StudentAggregate s) -> s))
                     return students
                 }
         
@@ -79,23 +80,23 @@ module CourseManager =
             result
                 {
                     let! students = allStudentsAggregateStatesViewer()
-                    return (students |>> snd)
+                    return (students |>> (snd >> fun (StudentAggregate s) -> s))
                 }
             
         member this.AddCourse (course: Course) =
             result
                 {
                     return!
-                        runInit<Course, CourseEvents, string>
+                        runInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                 }
         
         member this.GetCourse (id: CourseId) =
             result
                 {
-                    let! _, course = courseViewer id.Id
+                    let! _, CourseAggregate course = courseViewer id.Id
                     return course
                 }
         

@@ -17,6 +17,7 @@ open Sharpino.Sanitizer
 open Sharpino.Template
 open Sharpino.Template.Manager
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open FsToolkit.ErrorHandling
 open sharpino.Template.Models
 
@@ -35,19 +36,19 @@ let connection =
 let pgEventStore: Storage.IEventStore<string> = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Material.Version Material.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Material.Version Material.StorageName |> ignore
-    pgEventStore.Reset Product.Version Product.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Product.Version Product.StorageName |> ignore
-    pgEventStore.Reset WorkOrder.Version WorkOrder.StorageName |> ignore
-    pgEventStore.ResetAggregateStream WorkOrder.Version WorkOrder.StorageName |> ignore
+    pgEventStore.Reset MaterialAggregate.Version MaterialAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream MaterialAggregate.Version MaterialAggregate.StorageName |> ignore
+    pgEventStore.Reset ProductAggregate.Version ProductAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream ProductAggregate.Version ProductAggregate.StorageName |> ignore
+    pgEventStore.Reset WorkOrderAggregate.Version WorkOrderAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream WorkOrderAggregate.Version WorkOrderAggregate.StorageName |> ignore
     
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
-let materialsViewer =  getAggregateStorageFreshStateViewer<Material, MaterialEvents, string> pgEventStore
-let productsViewer = getAggregateStorageFreshStateViewer<Product, ProductEvents, string> pgEventStore
-let workOrdersViewer =  getAggregateStorageFreshStateViewer<WorkOrder, WorkOrderEvents, string> pgEventStore
+let materialsViewer =  getAggregateStorageFreshStateViewer<MaterialAggregate, MaterialEvents, string> pgEventStore
+let productsViewer = getAggregateStorageFreshStateViewer<ProductAggregate, ProductEvents, string> pgEventStore
+let workOrdersViewer =  getAggregateStorageFreshStateViewer<WorkOrderAggregate, WorkOrderEvents, string> pgEventStore
 
     
 let emptyMessageSender =
@@ -56,7 +57,7 @@ let emptyMessageSender =
 
 let workOrderFailReactor =
     (fun x ->
-        let deserialized = AggregateMessage<WorkOrder, WorkOrderEvents>.Deserialize x
+        let deserialized = AggregateMessage<WorkOrderAggregate, WorkOrderEvents>.Deserialize x
         
         let productIdsWithQuantitiesOfFailedWorkingItems =
             match deserialized with
@@ -82,7 +83,7 @@ let workOrderFailReactor =
             productIdsWithQuantitiesOfFailedWorkingItems
             |>> (fun (x, y) -> (productsViewer x, y))
             |> List.filter (fun (x, _) -> x.IsOk)
-            |>> fun (x, y) -> x.OkValue |> snd, y
+            |>> fun (x, y) -> (x.OkValue |> fun (_, ProductAggregate p) -> p), y
         
         let materialsWithQuantitiesInvolved =
             productsAndQuantitiesInvolved
@@ -99,10 +100,10 @@ let workOrderFailReactor =
        
         let readdCommands =
             materialsReAddCommands
-            |>> (fun (_, y) -> y :> AggregateCommand<Material, MaterialEvents>)
+            |>> (fun (_, y) -> y :> AggregateCommand<MaterialAggregate, MaterialEvents>)
          
         let executeCommandToCompensateFailures =
-            CommandHandler.runNAggregateCommands<Material, MaterialEvents, string>
+            CommandHandler.runNAggregateCommands<MaterialAggregate, MaterialEvents, string>
                 aggregateIds
                 pgEventStore
                 MessageSenders.NoSender
@@ -111,7 +112,7 @@ let workOrderFailReactor =
 
 let messageSenders =
     MessageSender (fun x ->
-        if (x = (WorkOrder.Version + WorkOrder.StorageName)) then
+        if (x = (WorkOrderAggregate.Version + WorkOrderAggregate.StorageName)) then
             workOrderFailReactor |> Ok
         else
             emptyMessageSender |> Ok
@@ -437,13 +438,13 @@ let tests =
             let addRes = materialManager.AddMaterial material
             Expect.isOk addRes "material added"
 
-            let lastEventId = pgEventStore.TryGetLastAggregateEventId Material.Version Material.StorageName material.MaterialId.Value |> Option.defaultValue 0
+            let lastEventId = pgEventStore.TryGetLastAggregateEventId MaterialAggregate.Version MaterialAggregate.StorageName material.MaterialId.Value |> Option.defaultValue 0
 
             // Inject corrupt event into material aggregate stream
             let corruptJson = """{"Case":"InvalidMaterialEvent","Item":999}"""
             let insertRes =
                 pgEventStore.AddAggregateEventsMd
-                    lastEventId Material.Version Material.StorageName material.MaterialId.Value "corrupt test" [corruptJson]
+                    lastEventId MaterialAggregate.Version MaterialAggregate.StorageName material.MaterialId.Value "corrupt test" [corruptJson]
             Expect.isOk insertRes "Corrupt event inserted"
 
             // Unforgiving evolve fails
@@ -453,7 +454,7 @@ let tests =
 
             // Run aggregate sanitization using MaterialNoOp
             let sanitizeRes =
-                Sharpino.Sanitizer.sanitizeAggregateStream<Material, MaterialEvents, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<MaterialAggregate, MaterialEvents, string>
                     pgEventStore
                     material.MaterialId.Value
                     MaterialEvents.MaterialNoOp

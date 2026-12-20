@@ -15,6 +15,7 @@ open Sharpino.Sample._15.StudentEvents
 open Sharpino.Sample._15.Enrollment
 open Sharpino.Sample._15.EnrollmentEvents
 open Sharpino.Sample._15.CourseManager
+open Sharpino.Sample._15.Infrastructure
 open Sharpino.EventBroker
 open Sharpino.Core
 open Sharpino.Sanitizer
@@ -27,18 +28,18 @@ let connection = Environment.GetEnvironmentVariable("CONNECTION_STRING")
 let pgEventStore: IEventStore<string> = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Student.Version Student.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Student.Version Student.StorageName |> ignore
-    pgEventStore.Reset Course.Version Course.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Course.Version Course.StorageName |> ignore
-    pgEventStore.Reset Enrollments.Version Enrollments.StorageName |> ignore
-    pgEventStore.ResetAggregateStream Enrollments.Version Enrollments.StorageName |> ignore
+    pgEventStore.Reset StudentAggregate.Version StudentAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream StudentAggregate.Version StudentAggregate.StorageName |> ignore
+    pgEventStore.Reset CourseAggregate.Version CourseAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream CourseAggregate.Version CourseAggregate.StorageName |> ignore
+    pgEventStore.Reset EnrollmentsAggregate.Version EnrollmentsAggregate.StorageName |> ignore
+    pgEventStore.ResetAggregateStream EnrollmentsAggregate.Version EnrollmentsAggregate.StorageName |> ignore
     AggregateCache3.Instance.Clear()
     DetailsCache.Instance.Clear()
 
-let courseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore
-let studentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, string> pgEventStore
-let enrollmentViewer = getAggregateStorageFreshStateViewer<Enrollments, EnrollmentEvents, string> pgEventStore
+let courseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore
+let studentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> pgEventStore
+let enrollmentViewer = getAggregateStorageFreshStateViewer<EnrollmentsAggregate, EnrollmentEvents, string> pgEventStore
 
 let courseManager = 
     CourseManager(
@@ -444,7 +445,7 @@ let tests =
                 let course = Course.MkCourse "Math" 10
                 let courseCreated = courseManager.AddCourse course
             
-                let! snapshot = pgEventStore.TryGetLastAggregateSnapshotAsync (Course.Version, Course.StorageName, course.CourseId.Id)
+                let! snapshot = pgEventStore.TryGetLastAggregateSnapshotAsync (CourseAggregate.Version, CourseAggregate.StorageName, course.CourseId.Id)
                 Expect.isOk snapshot "Could not get snapshot"
             }
        
@@ -453,7 +454,7 @@ let tests =
             let course = Course.MkCourse "Math" 10
             let addCourse = courseManager.AddCourse course
             
-            let ids = pgEventStore.GetAggregateIds Course.Version Course.StorageName |> Result.get
+            let ids = pgEventStore.GetAggregateIds CourseAggregate.Version CourseAggregate.StorageName |> Result.get
             Expect.equal ids [course.CourseId.Id] "should be equal"
         
         testCaseTask "create a course and get the related aggregateid from the EventStore Async" <| fun _ ->
@@ -461,7 +462,7 @@ let tests =
                 setUp ()
                 let course = Course.MkCourse "Math" 10
                 let addCourse = courseManager.AddCourse course
-                let! ids = pgEventStore.GetAggregateIdsAsync (Course.Version, Course.StorageName) 
+                let! ids = pgEventStore.GetAggregateIdsAsync (CourseAggregate.Version, CourseAggregate.StorageName) 
                 Expect.isOk ids "Could not get aggregate ids"
                 Expect.equal ids.OkValue [course.CourseId.Id] "should be equal"
             }
@@ -472,7 +473,7 @@ let tests =
                 let math = Course.MkCourse "Math" 10
                 let english = Course.MkCourse "English" 10
                 let addCourses = courseManager.AddCourses [|math; english|]
-                let! ids = pgEventStore.GetAggregateIdsAsync (Course.Version, Course.StorageName)
+                let! ids = pgEventStore.GetAggregateIdsAsync (CourseAggregate.Version, CourseAggregate.StorageName)
                 Expect.isOk ids "Could not get aggregate ids"
                 Expect.equal ids.OkValue.Length 2 "should be true"
                 Expect.isTrue (ids.OkValue |> List.contains math.CourseId.Id) "should be true"
@@ -483,7 +484,7 @@ let tests =
             task {
                 setUp ()
                 let! ids =
-                    pgEventStore.GetAggregateIdsAsync (Course.Version, Course.StorageName)
+                    pgEventStore.GetAggregateIdsAsync (CourseAggregate.Version, CourseAggregate.StorageName)
                 Expect.isOk ids "Could not get aggregate ids"
                 Expect.isEmpty ids.OkValue "should be empty"    
             }
@@ -494,7 +495,7 @@ let tests =
                 let course = Course.MkCourse "Math" 10
                 let addCourse = courseManager.AddCourse course
                 let! states =
-                    StateView.getAggregateStatesInATimeIntervalAsync<Course, CourseEvents, string> 
+                    StateView.getAggregateStatesInATimeIntervalAsync<CourseAggregate, CourseEvents, string> 
                         pgEventStore
                         DateTime.MinValue
                         DateTime.MaxValue
@@ -512,7 +513,7 @@ let tests =
             // Inject an invalid event directly into the course event stream:
             // e.g. renaming to the exact same name fails validation
             let invalidEvent = (CourseEvents.Renamed "Math").Serialize
-            let injectRes = pgEventStore.AddAggregateEventsMd 0 Course.Version Course.StorageName math.CourseId.Id "test" [invalidEvent]
+            let injectRes = pgEventStore.AddAggregateEventsMd 0 CourseAggregate.Version CourseAggregate.StorageName math.CourseId.Id "test" [invalidEvent]
             Expect.isOk injectRes "Injected raw event"
             
             // Invalidate cache so viewer is forced to replay from the event store
@@ -524,7 +525,7 @@ let tests =
             
             // Execute Sanitization using CourseNoOp
             let sanitizeRes = 
-                Sharpino.Sanitizer.sanitizeAggregateStream<Course, CourseEvents, string> 
+                Sharpino.Sanitizer.sanitizeAggregateStream<CourseAggregate, CourseEvents, string> 
                     pgEventStore 
                     math.CourseId.Id 
                     CourseNoOp 
@@ -537,7 +538,7 @@ let tests =
             // Verify: Course state now evolves cleanly!
             let stateAfter = courseViewer math.CourseId.Id
             Expect.isOk stateAfter "Course must evolve cleanly after sanitization"
-            let (_, healedCourse) = stateAfter |> Result.get
+            let (_, CourseAggregate healedCourse) = stateAfter |> Result.get
             Expect.equal healedCourse.Name "Math" "Healed course retains valid state"
     ]
     |> testSequenced

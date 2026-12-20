@@ -16,6 +16,7 @@ open Sharpino.Sample._14.Student
 open Sharpino.Sample._14.StudentEvents
 open Sharpino.Sample._14.StudentCommands
 open Sharpino.Sample._14.Details.Details
+open Sharpino.Sample._14.Infrastructure
 open Sharpino.Storage
 open Sharpino
 open System
@@ -26,32 +27,32 @@ module CourseManager =
     type CourseManager
         (
             eventStore: IEventStore<string>,
-            courseViewer: AggregateViewer<Course>,
-            studentViewer: AggregateViewer<Student>,
-            courseViewerAsync: AggregateViewerAsync<Course>,
-            studentViewerAsync: AggregateViewerAsync<Student>,
+            courseViewer: AggregateViewer<CourseAggregate>,
+            studentViewer: AggregateViewer<StudentAggregate>,
+            courseViewerAsync: AggregateViewerAsync<CourseAggregate>,
+            studentViewerAsync: AggregateViewerAsync<StudentAggregate>,
             messageSenders: MessageSenders,
-            allStudentsAggregateStatesViewer: unit -> Result<(Definitions.EventId * Student) list, string>
+            allStudentsAggregateStatesViewer: unit -> Result<(Definitions.EventId * StudentAggregate) list, string>
         )
         =
         member this.AddStudent (student: Student) =
             result
                 {
                     return!
-                        runInit<Student, StudentEvents, string>
+                        runInit<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                 }
 
         member this.AddStudentAsync (student: Student) (cancellationToken: Option<CancellationToken>) =
             taskResult
                 {
                     return!
-                        runInitAsync<Student, StudentEvents, string>
+                        runInitAsync<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                         cancellationToken
                 }
         
@@ -59,20 +60,20 @@ module CourseManager =
             result
                 {
                     return!
-                        runMultipleInit<Student, StudentEvents, string>
+                        runMultipleInit<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        students
+                        (students |> Array.map StudentAggregate)
                 }
 
         member this.AddMultipleStudentsAsync (students: Student[]) (cancellationToken: Option<CancellationToken>) =
             taskResult
                 {
                     return!
-                        runMultipleInitAsync<Student, StudentEvents, string>
+                        runMultipleInitAsync<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        students
+                        (students |> Array.map StudentAggregate)
                         cancellationToken
                 }
         
@@ -80,34 +81,34 @@ module CourseManager =
             result
                 {
                     return!
-                        runMultipleInit<Course, CourseEvents, string>
+                        runMultipleInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        courses
+                        (courses |> Array.map CourseAggregate)
         }        
 
         member this.AddMultipleCoursesAsync (courses: Course[]) (cancellationToken: Option<CancellationToken>) =
             taskResult
                 {
                     return!
-                        runMultipleInitAsync<Course, CourseEvents, string>
+                        runMultipleInitAsync<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        courses
+                        (courses |> Array.map CourseAggregate)
                         cancellationToken
                 }
         
         member this.GetStudent (id: StudentId)  =
             result
                 {
-                    let! _, student = studentViewer id.Id
+                    let! _, StudentAggregate student = studentViewer id.Id
                     return student
                 }
 
         member this.GetStudentAsync (id: StudentId) (cancellationToken: Option<CancellationToken>) =
             taskResult
                 {
-                    let! _, student = studentViewerAsync id.Id cancellationToken
+                    let! _, StudentAggregate student = studentViewerAsync id.Id cancellationToken
                     return student
                 }
         
@@ -185,7 +186,7 @@ module CourseManager =
                     let!
                         students =
                             ids
-                            |> List.traverseResultM (fun id -> studentViewer id.Id |> Result.map snd)
+                            |> List.traverseResultM (fun id -> studentViewer id.Id |> Result.map (snd >> fun (StudentAggregate s) -> s))
                     return students
                 }
 
@@ -195,7 +196,7 @@ module CourseManager =
                     let!
                         (students: List<Student>) =
                             ids
-                            |> List.traverseTaskResultM (fun id -> studentViewerAsync id.Id cancellationToken |> TaskResult.map snd) 
+                            |> List.traverseTaskResultM (fun id -> studentViewerAsync id.Id cancellationToken |> TaskResult.map (snd >> fun (StudentAggregate s) -> s)) 
                     return students
                 }
         
@@ -203,40 +204,40 @@ module CourseManager =
             result
                 {
                     let! students = allStudentsAggregateStatesViewer()
-                    return (students |>> snd)
+                    return (students |>> (snd >> fun (StudentAggregate s) -> s))
                 }
             
         member this.AddCourse (course: Course) =
             result
                 {
                     return!
-                        runInit<Course, CourseEvents, string>
+                        runInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                 }
         member this.AddCourseAsync (course: Course) (cancellationToken: Option<CancellationToken>) =
             taskResult
                 {
                     return!
-                        runInitAsync<Course, CourseEvents, string>
+                        runInitAsync<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                         cancellationToken
                 }
         
         member this.GetCourse (id: CourseId): Result<Course, string> =
             result
                 {
-                    let! _, course = courseViewer id.Id
+                    let! _, CourseAggregate course = courseViewer id.Id
                     return course
                 }
 
         member this.GetCourseAsync (id: CourseId) (cancellationToken: Option<CancellationToken>) : Task<Result<Course, string>> =
             taskResult
                 {
-                    let! (_, course: Course) = courseViewerAsync id.Id cancellationToken
+                    let! (_, CourseAggregate course) = courseViewerAsync id.Id cancellationToken
                     return course
                 }
         
@@ -267,7 +268,7 @@ module CourseManager =
                 {
                     let renameCommand = StudentCommands.Rename newName
                     let! result =
-                        runAggregateCommand<Student, StudentEvents, string>
+                        runAggregateCommand<StudentAggregate, StudentEvents, string>
                             id.Id
                             eventStore
                             messageSenders
@@ -281,12 +282,12 @@ module CourseManager =
                 {
                     let! student = this.GetStudent studentId
                     let courseSubscribed = student.Courses
-                    let unsubscriptionCommands: List<AggregateCommand<Course, CourseEvents>> =
+                    let unsubscriptionCommands: List<AggregateCommand<CourseAggregate, CourseEvents>> =
                         courseSubscribed
                         |> List.map (fun _ -> CourseCommands.UnenrollStudent studentId)
                    
                     let! result =
-                        runDeleteAndNAggregateCommandsMd<Student, StudentEvents, Course, CourseEvents, string>
+                        runDeleteAndNAggregateCommandsMd<StudentAggregate, StudentEvents, CourseAggregate, CourseEvents, string>
                             eventStore
                             messageSenders
                             ""
@@ -303,7 +304,7 @@ module CourseManager =
                 {
                     let renameCommand = CourseCommands.Rename newName
                     let! result =
-                        runAggregateCommand<Course, CourseEvents, string>
+                        runAggregateCommand<CourseAggregate, CourseEvents, string>
                             id.Id
                             eventStore
                             messageSenders

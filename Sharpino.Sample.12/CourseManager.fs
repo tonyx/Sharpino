@@ -11,6 +11,7 @@ open Sharpino.Sample._11.CourseCommands
 open Sharpino.Sample._11.Student
 open Sharpino.Sample._11.StudentEvents
 open Sharpino.Sample._11.StudentCommands
+open Sharpino.Sample._11.Infrastructure
 
 open Sharpino.Storage
 open Sharpino
@@ -20,8 +21,8 @@ module CourseManager =
     type CourseManager
         (
             eventStore: IEventStore<byte[]>,
-            courseViewer: AggregateViewer<Course>,
-            studentViewer: AggregateViewer<Student>,
+            courseViewer: AggregateViewer<CourseAggregate>,
+            studentViewer: AggregateViewer<StudentAggregate>,
             messageSenders: MessageSenders
         )
         =
@@ -29,26 +30,26 @@ module CourseManager =
             result
                 {
                     return!
-                        runInit<Student, StudentEvents, byte[]>
+                        runInit<StudentAggregate, StudentEvents, byte[]>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                 }
         
         member this.AddMultipleStudents (students: Student[]) =
             result
                 {
                     return!
-                        runMultipleInit<Student, StudentEvents, byte[]>
+                        runMultipleInit<StudentAggregate, StudentEvents, byte[]>
                         eventStore
                         messageSenders
-                        students
+                        (students |> Array.map StudentAggregate)
                 }
         
         member this.GetStudent (id: Guid)  =
             result
                 {
-                    let! _, student = studentViewer id
+                    let! _, StudentAggregate student = studentViewer id
                     return student
                 }
         
@@ -56,62 +57,62 @@ module CourseManager =
             result
                 {
                     return!
-                        runInit<Course, CourseEvents, byte[]>
+                        runInit<CourseAggregate, CourseEvents, byte[]>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                 }
         
         member this.GetCourse (id: Guid) =
             result
                 {
-                    let! _, course = courseViewer id
+                    let! _, CourseAggregate course = courseViewer id
                     return course
                 }
         member this.GetAllCourses () =
             result
                 {
-                    let! courses = StateView.getAllAggregateStates<Course, CourseEvents, byte[]> eventStore
-                    return courses
+                    let! courses = StateView.getAllAggregateStates<CourseAggregate, CourseEvents, byte[]> eventStore
+                    return courses |> List.map (fun (id, CourseAggregate c) -> (id, c))
                 }
         member this.GetAllStudents () =
             result
                 {
-                    let! students = StateView.getAllAggregateStates<Student, StudentEvents, byte[]> eventStore
-                    return students
+                    let! students = StateView.getAllAggregateStates<StudentAggregate, StudentEvents, byte[]> eventStore
+                    return students |> List.map (fun (id, StudentAggregate s) -> (id, s))
                 }
         member this.GetAllCoursesAsync () =
             taskResult
                 {
-                    let! courses = StateView.getAllAggregateStatesAsync<Course, CourseEvents, byte[]> eventStore None
-                    return courses
+                    let! courses = StateView.getAllAggregateStatesAsync<CourseAggregate, CourseEvents, byte[]> eventStore None
+                    return courses |> List.map (fun (id, CourseAggregate c) -> (id, c))
                 }
         member this.GetAllStudentsAsync () =
             taskResult
                 {
-                    let! students = StateView.getAllAggregateStatesAsync<Student, StudentEvents, byte[]> eventStore None
-                    return students
+                    let! students = StateView.getAllAggregateStatesAsync<StudentAggregate, StudentEvents, byte[]> eventStore None
+                    return students |> List.map (fun (id, StudentAggregate s) -> (id, s))
                 }
         
         member this.GetAllStudentsEnumerableAsync () =
-            StateView.getAllAggregateStatesEnumerableAsync<Student, StudentEvents, byte[]> eventStore None
+            StateView.getAllAggregateStatesEnumerableAsync<StudentAggregate, StudentEvents, byte[]> eventStore None
         
         member this.GetStudentsFilteredEnumerableAsync (predicate: Student -> bool) =
-            StateView.getAllFilteredAggregateStatesEnumerableAsync<Student, StudentEvents, byte[]> predicate eventStore None
+            StateView.getAllFilteredAggregateStatesEnumerableAsync<StudentAggregate, StudentEvents, byte[]> (fun (StudentAggregate s) -> predicate s) eventStore None
         
         
         member this.GetCoursesFilteredAsync (predicate: Course -> bool) =
             taskResult
                 {
-                    let! courses = StateView.getAllFilteredAggregateStatesAsync<Course, CourseEvents, byte[]> predicate eventStore None
-                    return courses
+                    let! courses = StateView.getAllFilteredAggregateStatesAsync<CourseAggregate, CourseEvents, byte[]> (fun (CourseAggregate c) -> predicate c) eventStore None
+                    return courses |> List.map (fun (id, CourseAggregate c) -> (id, c))
                 }
         
         member this.GetStudentsFilteredAsync (predicate: Student -> bool) =
             taskResult
                 {
-                    let! students = StateView.getAllFilteredAggregateStatesAsync<Student, StudentEvents, byte[]> predicate eventStore None
-                    return students
+                    let! students = StateView.getAllFilteredAggregateStatesAsync<StudentAggregate, StudentEvents, byte[]> (fun (StudentAggregate s) -> predicate s) eventStore None
+                    return students |> List.map (fun (id, StudentAggregate s) -> (id, s))
                 }
         
         member this.SubscribeStudentToCourse (studentId: Guid) (courseId: Guid) =

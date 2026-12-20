@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -9,12 +9,14 @@
 
   <ItemGroup>
     <Compile Include="Stadium/Stadium.fs" />
-    <Compile Include="Stadium/Events.fs" />
-    <Compile Include="Stadium/Commands.fs" />
     <Compile Include="Rows/Row.fs" />
-    <Compile Include="Rows/Events.fs" />
-    <Compile Include="Rows/Commands.fs" />
-    <Compile Include="Rows/Consumer.fs" />
+    <Compile Include="Infrastructure/Stadium/StadiumPersistence.fs" />
+    <Compile Include="Infrastructure/Stadium/Events.fs" />
+    <Compile Include="Infrastructure/Stadium/Commands.fs" />
+    <Compile Include="Infrastructure/Rows/RowPersistence.fs" />
+    <Compile Include="Infrastructure/Rows/Events.fs" />
+    <Compile Include="Infrastructure/Rows/Commands.fs" />
+    <Compile Include="Infrastructure/Rows/Consumer.fs" />
     <Compile Include="StadiumSystem.fs" />
   </ItemGroup>
 

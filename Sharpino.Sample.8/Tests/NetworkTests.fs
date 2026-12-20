@@ -28,13 +28,14 @@ open Sharpino.TransportTycoon.TransportTycoon
 open Sharpino.TransportTycoon.Truck.Consumer
 open Sharpino.TransportTycoon.TruckEvents
 open Sharpino.TransportTycoon.SiteConsumer
+open Sharpino.TransportTycoon.Infrastructure
 
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
 let setUp (eventStore: IEventStore<'F>) =
-    eventStore.Reset Site.Version Site.StorageName
-    eventStore.Reset Transporter.Version Transporter.StorageName
+    eventStore.Reset SiteAggregate.Version SiteAggregate.StorageName
+    eventStore.Reset TransporterAggregate.Version TransporterAggregate.StorageName
     AggregateCache3.Instance.Clear ()
 
 Env.Load()
@@ -44,11 +45,11 @@ let connection = Environment.GetEnvironmentVariable("CONNECTION_STRING")
 let eventStoreMemory: IEventStore<string> = MemoryStorage ()
 let eventStorePg: IEventStore<string> = PgEventStore connection
 
-let siteViewerMemory = getAggregateStorageFreshStateViewer<Site, SiteEvents, string> eventStoreMemory
-let siteViewerPg = getAggregateStorageFreshStateViewer<Site, SiteEvents, string> eventStorePg
+let siteViewerMemory = getAggregateStorageFreshStateViewer<SiteAggregate, SiteEvents, string> eventStoreMemory
+let siteViewerPg = getAggregateStorageFreshStateViewer<SiteAggregate, SiteEvents, string> eventStorePg
 
-let truckViewerMemory = getAggregateStorageFreshStateViewer<Transporter, TruckEvents, string> eventStoreMemory
-let truckViewerPg = getAggregateStorageFreshStateViewer<Transporter, TruckEvents, string> eventStorePg
+let truckViewerMemory = getAggregateStorageFreshStateViewer<TransporterAggregate, TruckEvents, string> eventStoreMemory
+let truckViewerPg = getAggregateStorageFreshStateViewer<TransporterAggregate, TruckEvents, string> eventStorePg
 
 let memoryTransportTycoon = TransportTycoon (eventStoreMemory, MessageSenders.NoSender, siteViewerMemory, truckViewerMemory)
 let pgTransportTycoon = TransportTycoon (eventStorePg, MessageSenders.NoSender, siteViewerPg, truckViewerPg)
@@ -528,13 +529,13 @@ let tests =
             let truckAdded = transportTycoon.AddTruck truck
             Expect.isOk truckAdded "should be ok"
 
-            let lastEventId = eventStorePg.TryGetLastAggregateEventId Transporter.Version Transporter.StorageName truck.Id |> Option.defaultValue 0
+            let lastEventId = eventStorePg.TryGetLastAggregateEventId TransporterAggregate.Version TransporterAggregate.StorageName truck.Id |> Option.defaultValue 0
             
             // Inject corrupt event into truck aggregate stream
             let corruptJson = """{"Case":"InvalidTruckEvent","Item":999}"""
             let insertRes = 
                 eventStorePg.AddAggregateEventsMd 
-                    lastEventId Transporter.Version Transporter.StorageName truck.Id "corrupt test" [corruptJson]
+                    lastEventId TransporterAggregate.Version TransporterAggregate.StorageName truck.Id "corrupt test" [corruptJson]
             Expect.isOk insertRes "Corrupt event inserted"
 
             // Unforgiving evolve fails
@@ -544,7 +545,7 @@ let tests =
 
             // Run aggregate sanitization using TruckNoOp
             let sanitizeRes = 
-                Sharpino.Sanitizer.sanitizeAggregateStream<Transporter, TruckEvents, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<TransporterAggregate, TruckEvents, string>
                     eventStorePg
                     truck.Id
                     TruckEvents.TruckNoOp

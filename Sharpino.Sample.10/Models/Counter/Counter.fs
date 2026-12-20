@@ -22,13 +22,6 @@ module Counter =
             member this.Decrement () =
                 { this with Value = this.Value - 1 } |> Ok
             
-            member this.Serialize =
-                binarySerializer.Serialize this
-            static member Deserialize x =
-                binarySerializer.Deserialize<Counter> x
-            static member StorageName = "_counter"
-            static member Version = "_01"
-            
        
     
 

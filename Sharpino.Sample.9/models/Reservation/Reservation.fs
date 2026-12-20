@@ -44,15 +44,6 @@ module Reservation =
                      
                     return { this with Reservations = newReservations }
                 }
-                
-                
-        static member Version = "_01"
-        static member StorageName = "_reservations"
-        member this.Serialize =
-            this
-            |> jsonPSerializer.Serialize
-        static member Deserialize x =
-            jsonPSerializer.Deserialize<Reservation> x
         
         
         

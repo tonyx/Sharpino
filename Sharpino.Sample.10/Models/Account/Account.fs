@@ -26,11 +26,5 @@ module Account =
         member this.RemoveAmount (amount: int) =
             result {
                 return { this with Amount = this.Amount - amount }
-            }    
-        member this.Serialize =
-            binarySerializer.Serialize this
-        static member Deserialize x =
-            binarySerializer.Deserialize<Account> x
-        static member StorageName = "_account"
-        static member Version = "_01"
+            }
         

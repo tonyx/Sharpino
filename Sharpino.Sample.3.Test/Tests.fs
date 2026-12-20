@@ -23,6 +23,7 @@ open Tonyx.SeatsBooking.Entities
 open Tonyx.SeatsBooking.Stadium
 open Tonyx.SeatsBooking.StadiumEvents
 open Tonyx.SeatsBooking.StorageStadiumBookingSystem
+open Tonyx.SeatsBooking.Infrastructure
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
@@ -58,7 +59,7 @@ let rowConsumer =
     |> Seq.find (fun s -> s.GetType() = typeof<RowConsumer>)
     :?> RowConsumer
 
-rowConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<SeatsRow, RowAggregateEvent, string> pgEventStore)
+rowConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<SeatsRowAggregate, RowAggregateEvent, string> pgEventStore)
 let rabbitMqSeatRowStateViewer = rowConsumer.GetAggregateState
 
 let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
@@ -79,23 +80,23 @@ let rMessageSender =
 #endif
         
 let pgReset () =
-    pgEventStore.Reset Stadium.Version Stadium.StorageName
-    pgEventStore.Reset SeatsRow.Version SeatsRow.StorageName
-    pgEventStore.ResetAggregateStream SeatsRow.Version SeatsRow.StorageName
-    pgEventStore.ResetAggregateStream Stadium.Version Stadium.StorageName
-    StateCache2<Stadium>.Instance.Invalidate()
+    pgEventStore.Reset StadiumAggregate.Version StadiumAggregate.StorageName
+    pgEventStore.Reset SeatsRowAggregate.Version SeatsRowAggregate.StorageName
+    pgEventStore.ResetAggregateStream SeatsRowAggregate.Version SeatsRowAggregate.StorageName
+    pgEventStore.ResetAggregateStream StadiumAggregate.Version StadiumAggregate.StorageName
+    StateCache2<StadiumAggregate>.Instance.Invalidate()
     AggregateCache3.Instance.Clear()
-    runInitAsync<Stadium, StadiumEvent, string> pgEventStore MessageSenders.NoSender (Stadium []) None
+    runInitAsync<StadiumAggregate, StadiumEvent, string> pgEventStore MessageSenders.NoSender (StadiumAggregate (Stadium [])) None
     |> Async.AwaitTask
     |> Async.RunSynchronously
     |> ignore
 
 let memReset () =
-    memoryStorage.Reset Stadium.Version Stadium.StorageName
-    memoryStorage.Reset SeatsRow.Version SeatsRow.StorageName
-    StateCache2<Stadium>.Instance.Invalidate()
+    memoryStorage.Reset StadiumAggregate.Version StadiumAggregate.StorageName
+    memoryStorage.Reset SeatsRowAggregate.Version SeatsRowAggregate.StorageName
+    StateCache2<StadiumAggregate>.Instance.Invalidate()
     AggregateCache3.Instance.Clear()
-    runInitAsync<Stadium, StadiumEvent, string> memoryStorage MessageSenders.NoSender (Stadium []) None
+    runInitAsync<StadiumAggregate, StadiumEvent, string> memoryStorage MessageSenders.NoSender (StadiumAggregate (Stadium [])) None
     |> Async.AwaitTask
     |> Async.RunSynchronously
     |> ignore
@@ -106,9 +107,9 @@ let tests =
     let stadiumInstances =
         [
             #if RABBITMQ
-            StadiumBookingSystem (pgEventStore, rMessageSender, getAggregateStorageFreshStateViewer<Stadium, StadiumEvent, string > pgEventStore, rabbitMqSeatRowStateViewer), pgReset, 100
+            StadiumBookingSystem (pgEventStore, rMessageSender, getAggregateStorageFreshStateViewer<StadiumAggregate, StadiumEvent, string > pgEventStore, rabbitMqSeatRowStateViewer), pgReset, 100
             #else
-            StadiumBookingSystem (pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Stadium, StadiumEvent, string > pgEventStore, getAggregateStorageFreshStateViewer<SeatsRow, RowAggregateEvent, string> pgEventStore), pgReset, 0
+            StadiumBookingSystem (pgEventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<StadiumAggregate, StadiumEvent, string > pgEventStore, getAggregateStorageFreshStateViewer<SeatsRowAggregate, RowAggregateEvent, string> pgEventStore), pgReset, 0
             #endif
         ]
         
@@ -1054,7 +1055,7 @@ let tests =
 
             // Inject an invalid/corrupted event directly into seatsrow stream
             let invalidEvent = """{"BadEvent":{"invalid": 123}}"""
-            let injectRes = pgEventStore.AddAggregateEventsMd 0 SeatsRow.Version SeatsRow.StorageName rowId "test" [invalidEvent]
+            let injectRes = pgEventStore.AddAggregateEventsMd 0 SeatsRowAggregate.Version SeatsRowAggregate.StorageName rowId "test" [invalidEvent]
             Expect.isOk injectRes "Injected raw event"
 
             // Invalidate cache
@@ -1066,7 +1067,7 @@ let tests =
 
             // Execute Sanitization using RowAggregateNoOp
             let sanitizeRes =
-                Sharpino.Sanitizer.sanitizeAggregateStream<SeatsRow, RowAggregateEvent, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<SeatsRowAggregate, RowAggregateEvent, string>
                     pgEventStore
                     rowId
                     RowAggregateNoOp

@@ -13,6 +13,7 @@ open Sharpino.Storage
 
 open Sharpino.Template.Models
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.MemoryStorage
 
 open FsToolkit.ErrorHandling
@@ -34,19 +35,19 @@ module Manager =
         
     let pgEventStore = PgStorage.PgEventStore connection
     
-    type MaterialManager (messageSenders: MessageSenders, eventStore: IEventStore<string>, materialsViewer: AggregateViewer<Material>, productsViewer: AggregateViewer<Product>, workOrdersViewer: AggregateViewer<WorkOrder>) =
+    type MaterialManager (messageSenders: MessageSenders, eventStore: IEventStore<string>, materialsViewer: AggregateViewer<MaterialAggregate>, productsViewer: AggregateViewer<ProductAggregate>, workOrdersViewer: AggregateViewer<WorkOrderAggregate>) =
         new() =
-            let materialsViewer: AggregateViewer<Material> = getAggregateStorageFreshStateViewer<Material, MaterialEvents, string> pgEventStore
-            let productsViewer: AggregateViewer<Product> =  getAggregateStorageFreshStateViewer<Product, ProductEvents, string> pgEventStore
-            let workOrdersViewer: AggregateViewer<WorkOrder> =  getAggregateStorageFreshStateViewer<WorkOrder, WorkOrderEvents, string> pgEventStore
+            let materialsViewer: AggregateViewer<MaterialAggregate> = getAggregateStorageFreshStateViewer<MaterialAggregate, MaterialEvents, string> pgEventStore
+            let productsViewer: AggregateViewer<ProductAggregate> =  getAggregateStorageFreshStateViewer<ProductAggregate, ProductEvents, string> pgEventStore
+            let workOrdersViewer: AggregateViewer<WorkOrderAggregate> =  getAggregateStorageFreshStateViewer<WorkOrderAggregate, WorkOrderEvents, string> pgEventStore
             MaterialManager(NoSender, pgEventStore, materialsViewer, productsViewer, workOrdersViewer)
         
         member this.AddMaterial (material: Material) =
             result
                 {
                     return!
-                        material
-                        |> runInit<Material, MaterialEvents, string> eventStore  messageSenders 
+                        MaterialAggregate material
+                        |> runInit<MaterialAggregate, MaterialEvents, string> eventStore  messageSenders 
                 }
         member this.AddProduct (product: Product) =
             result
@@ -56,8 +57,8 @@ module Manager =
                         |>> fst
                         |> List.traverseResultM (fun id -> materialsViewer id.Value)
                     return!
-                        product
-                        |> runInit<Product, ProductEvents, string> eventStore  messageSenders 
+                        ProductAggregate product
+                        |> runInit<ProductAggregate, ProductEvents, string> eventStore  messageSenders 
                 }
 
         member this.Consume (id: MaterialId, quantity: Quantity) =
@@ -65,7 +66,7 @@ module Manager =
                 {
                     return!  
                         Consume quantity
-                        |> runAggregateCommand<Material, MaterialEvents, string> id.Value eventStore messageSenders
+                        |> runAggregateCommand<MaterialAggregate, MaterialEvents, string> id.Value eventStore messageSenders
                 }
         
         member this.AddQuantity (id: MaterialId, quantity: Quantity) =
@@ -73,13 +74,13 @@ module Manager =
                 {
                     return! 
                         Add quantity
-                        |> runAggregateCommand<Material, MaterialEvents, string> id.Value eventStore messageSenders 
+                        |> runAggregateCommand<MaterialAggregate, MaterialEvents, string> id.Value eventStore messageSenders 
                 }
         
         member this.GetMaterial (id: MaterialId) =
             result
                 {
-                    let! _, result = materialsViewer id.Value
+                    let! _, MaterialAggregate result = materialsViewer id.Value
                     return result
                 }
 
@@ -87,10 +88,10 @@ module Manager =
             taskResult
                 {
                     let ct = defaultArg ct CancellationToken.None
-                    let! materials = StateView.getAggregateStatesInATimeIntervalAsync<Material, MaterialEvents, string> eventStore DateTime.MinValue DateTime.MaxValue  (ct |> Some)
+                    let! materials = StateView.getAggregateStatesInATimeIntervalAsync<MaterialAggregate, MaterialEvents, string> eventStore DateTime.MinValue DateTime.MaxValue  (ct |> Some)
                     return 
                         materials
-                        |>> snd
+                        |> List.map (fun (_, MaterialAggregate m) -> m)
                 }
                 
         member this.AddWorkOrder (workOrder: WorkOrder) =
@@ -98,7 +99,7 @@ module Manager =
                 {
                     let! products =
                         workOrder.WorkingItems |> List.map _.ProductId
-                        |> List.traverseResultM (fun id -> productsViewer id.Value |> Result.map snd)
+                        |> List.traverseResultM (fun id -> productsViewer id.Value |> Result.map (fun (_, ProductAggregate p) -> p))
                    
                     let materialIdsWithConsumeCommands =
                         let materialsWithQuantities =
@@ -119,23 +120,23 @@ module Manager =
                         |>> fun (id, quantity) -> (id.Value, Consume (Quantity.New quantity |> Result.get))
                         
                     let materialIds = materialIdsWithConsumeCommands |>> fst
-                    let consumeCommands: List<AggregateCommand<Material, MaterialEvents>> =
+                    let consumeCommands: List<AggregateCommand<MaterialAggregate, MaterialEvents>> =
                         materialIdsWithConsumeCommands
-                        |>> (snd >> fun x -> x :> AggregateCommand<Material, MaterialEvents>)
+                        |>> (snd >> fun x -> x :> AggregateCommand<MaterialAggregate, MaterialEvents>)
                     
                     return!
-                        CommandHandler.runInitAndNAggregateCommandsMd<Material, MaterialEvents, WorkOrder, string>
+                        CommandHandler.runInitAndNAggregateCommandsMd<MaterialAggregate, MaterialEvents, WorkOrderAggregate, string>
                             materialIds
                             eventStore
                             messageSenders
-                            workOrder
+                            (WorkOrderAggregate workOrder)
                             ""
                             consumeCommands
                 }
         
         member this.StartWorkingItem (workOrderId: WorkOrderId) (productId: ProductId) =
             WorkOrderCommands.Start productId
-            |> runAggregateCommand<WorkOrder, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders
+            |> runAggregateCommand<WorkOrderAggregate, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders
         
         member this.FailWorkingItem (workOrderId: WorkOrderId) (productId: ProductId) (quantity: Quantity) =
             result
@@ -145,14 +146,14 @@ module Manager =
                    
                     return! 
                         workOrderCommandFail
-                        |> runAggregateCommand<WorkOrder, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders
+                        |> runAggregateCommand<WorkOrderAggregate, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders
                 }
                 
         
         member this.CompleteWorkingItem (workOrderId: WorkOrderId) (productId: ProductId) =
             WorkOrderCommands.Complete productId
-            |> runAggregateCommand<WorkOrder, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders 
+            |> runAggregateCommand<WorkOrderAggregate, WorkOrderEvents, string> workOrderId.Value eventStore messageSenders 
                 
         member this.GetWorkOrder (id: WorkOrderId) =
-            workOrdersViewer id.Value |> Result.map snd
+            workOrdersViewer id.Value |> Result.map (fun (_, WorkOrderAggregate w) -> w)
     

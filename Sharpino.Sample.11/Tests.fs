@@ -21,6 +21,7 @@ open Sharpino.Sample._11.CourseManager
 open DotNetEnv
 open Sharpino.Sample._11.Student
 open Sharpino.Sample._11.StudentEvents
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Sanitizer
 open Sharpino.Storage
 
@@ -56,17 +57,17 @@ let studentConsumer =
    :?> StudentConsumer   
 
 let courseMessageSender =
-   mkMessageSender "127.0.0.1" $"{Course.Version}{Course.StorageName}"
+   mkMessageSender "127.0.0.1" $"{CourseAggregate.Version}{CourseAggregate.StorageName}"
    |> Result.get
 
 let studentMessageSender =
-   mkMessageSender "127.0.0.1" $"{Student.Version}{Student.StorageName}"
+   mkMessageSender "127.0.0.1" $"{StudentAggregate.Version}{StudentAggregate.StorageName}"
    |> Result.get
    
 let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
 
-aggregateMessageSenders.Add($"{Course.Version}{Course.StorageName}", courseMessageSender)
-aggregateMessageSenders.Add($"{Student.Version}{Student.StorageName}", studentMessageSender)
+aggregateMessageSenders.Add($"{CourseAggregate.Version}{CourseAggregate.StorageName}", courseMessageSender)
+aggregateMessageSenders.Add($"{StudentAggregate.Version}{StudentAggregate.StorageName}", studentMessageSender)
 
 let rabbitMqMessageSender =
    MessageSenders.MessageSender
@@ -101,14 +102,14 @@ let purgeRabbitMqQueue (queueName: string) =
 let pgEventStore:IEventStore<string> = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Student.Version Student.StorageName
-    pgEventStore.ResetAggregateStream Student.Version Student.StorageName
-    pgEventStore.Reset Course.Version Course.StorageName
-    pgEventStore.ResetAggregateStream Course.Version Course.StorageName
+    pgEventStore.Reset StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.ResetAggregateStream StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.Reset CourseAggregate.Version CourseAggregate.StorageName
+    pgEventStore.ResetAggregateStream CourseAggregate.Version CourseAggregate.StorageName
     AggregateCache3.Instance.Clear()
     
-let courseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore
-let studentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, string> pgEventStore
+let courseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore
+let studentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> pgEventStore
 
 #if RABBITMQ
 let rabbitMqCourseStateViewer = courseConsumer.GetAggregateState
@@ -128,7 +129,7 @@ let distributedCourseManager = CourseManager(pgEventStore, rabbitMqCourseStateVi
 
 let courseManager = CourseManager(pgEventStore, courseViewer, studentViewer, MessageSenders.NoSender,
                                      fun () ->
-                                        StateView.getAllAggregateStates<Student, StudentEvents, string>
+                                        StateView.getAllAggregateStates<StudentAggregate, StudentEvents, string>
                                             pgEventStore
                                      )
 
@@ -154,13 +155,13 @@ let tests =
           let studentCreated = courseManager.AddStudent student
           Expect.isTrue studentCreated.IsOk "student created"
 
-          let lastEventId = pgEventStore.TryGetLastAggregateEventId Student.Version Student.StorageName student.StudentId.Id |> Option.defaultValue 0
+          let lastEventId = pgEventStore.TryGetLastAggregateEventId StudentAggregate.Version StudentAggregate.StorageName student.StudentId.Id |> Option.defaultValue 0
 
           // Inject corrupt event into student aggregate stream
           let corruptJson = """{"Case":"InvalidStudentEvent","Item":999}"""
           let insertRes =
              pgEventStore.AddAggregateEventsMd
-                lastEventId Student.Version Student.StorageName student.StudentId.Id "corrupt test" [corruptJson]
+                lastEventId StudentAggregate.Version StudentAggregate.StorageName student.StudentId.Id "corrupt test" [corruptJson]
           Expect.isOk insertRes "Corrupt event inserted"
 
           // Unforgiving evolve fails
@@ -170,7 +171,7 @@ let tests =
 
           // Run aggregate sanitization using StudentNoOp
           let sanitizeRes =
-             Sharpino.Sanitizer.sanitizeAggregateStream<Student, StudentEvents, string>
+             Sharpino.Sanitizer.sanitizeAggregateStream<StudentAggregate, StudentEvents, string>
                 pgEventStore
                 student.StudentId.Id
                 StudentEvents.StudentNoOp
@@ -403,7 +404,7 @@ let tests =
     #if RABBITMQ  
        ftestCase "insert 1000 students in batch and retrieve them using message receiver and passing their ids - Ok" <| fun _ ->
           setUp ()
-          purgeRabbitMqQueue (Student.Version + Student.StorageName)
+          purgeRabbitMqQueue (StudentAggregate.Version + StudentAggregate.StorageName)
           
           let students =
              Array.init 1000 (fun _ -> Student.MkStudent (Guid.NewGuid().ToString(), 3))
@@ -419,7 +420,7 @@ let tests =
        
        ftestCase "insert 5000 students in batch and retrieve them using message receiver  - Ok" <| fun _ ->
           setUp ()
-          purgeRabbitMqQueue (Student.Version + Student.StorageName)
+          purgeRabbitMqQueue (StudentAggregate.Version + StudentAggregate.StorageName)
           
           let students =
              Array.init 5000 (fun _ -> Student.MkStudent (Guid.NewGuid().ToString(), 3))
@@ -440,7 +441,7 @@ let tests =
        
        ftestCase "insert 10000 students in batch and retrieve them using message receiver and passing their ids - Ok" <| fun _ ->
           setUp ()
-          purgeRabbitMqQueue (Student.Version + Student.StorageName)
+          purgeRabbitMqQueue (StudentAggregate.Version + StudentAggregate.StorageName)
           
           let students =
              Array.init 10000 (fun _ -> Student.MkStudent (Guid.NewGuid().ToString(), 3))
@@ -461,7 +462,7 @@ let tests =
        
        ftestCase "insert 100000 students in batch and retrieve them using message receiver and passing their ids - Ok" <| fun _ ->
           setUp ()
-          purgeRabbitMqQueue (Student.Version + Student.StorageName)
+          purgeRabbitMqQueue (StudentAggregate.Version + StudentAggregate.StorageName)
           
           let students =
              Array.init 100000 (fun _ -> Student.MkStudent (Guid.NewGuid().ToString(), 3))

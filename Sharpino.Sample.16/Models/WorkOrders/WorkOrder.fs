@@ -157,22 +157,7 @@ open FsToolkit.ErrorHandling
                             x |> List.filter (fun (x: WorkingItem) -> x.State.IsFailed)
                             |> List.map (fun (x: WorkingItem) -> (x.ProductId, x.Quantity))
                         SomeFailed failedItems
-                | _ -> InProgress        
-                 
-            
-            member this.Id = this.WorkOrderId.Value
-            static member StorageName = "_WorkOrders"
-            static member Version = "_01"
-            
-            member this.Serialize =
-                (this, jsonOptions) |> JsonSerializer.Serialize
-            
-            static member
-                Deserialize (data: string) =
-                    try
-                        JsonSerializer.Deserialize<WorkOrder> (data, jsonOptions) |> Ok
-                    with
-                        | ex -> Error ex.Message
+                | _ -> InProgress
         
             
             

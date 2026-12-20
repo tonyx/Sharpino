@@ -32,21 +32,22 @@ open Sharpino.Sample._9.StudentEvents
 open Sharpino.Sample._9.StudentCommands
 open Sharpino.Sample._9.CourseManager
 open Sharpino.Sample._9.Balance
+open Sharpino.Sample._9.Infrastructure
 
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
-let pgStorageBalanceViewer = getAggregateStorageFreshStateViewer<Balance, BalanceEvents, string> pgEventStore
-let pgStorageCourseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore
-let pgStorageStudentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, string> pgEventStore
-let pgStorageHistoryCourseViewer = getHistoryAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore 
-let pgTeacherViewer = getAggregateStorageFreshStateViewer<Teacher, TeacherEvents, string> pgEventStore
+let pgStorageBalanceViewer = getAggregateStorageFreshStateViewer<BalanceAggregate, BalanceEvents, string> pgEventStore
+let pgStorageCourseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore
+let pgStorageStudentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> pgEventStore
+let pgStorageHistoryCourseViewer = getHistoryAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore 
+let pgTeacherViewer = getAggregateStorageFreshStateViewer<TeacherAggregate, TeacherEvents, string> pgEventStore
 
-let memoryStorageStudentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, string> memEventStore
-let memoryStorageCourseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, string> memEventStore
-let memoryStorageHistoryCourseViewer = getHistoryAggregateStorageFreshStateViewer<Course, CourseEvents, string> memEventStore 
-let memoryStorageBalanceViewer = getAggregateStorageFreshStateViewer<Balance, BalanceEvents, string> memEventStore
-let memoryStorageTeacherViewer = getAggregateStorageFreshStateViewer<Teacher, TeacherEvents, string> memEventStore
+let memoryStorageStudentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> memEventStore
+let memoryStorageCourseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> memEventStore
+let memoryStorageHistoryCourseViewer = getHistoryAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> memEventStore 
+let memoryStorageBalanceViewer = getAggregateStorageFreshStateViewer<BalanceAggregate, BalanceEvents, string> memEventStore
+let memoryStorageTeacherViewer = getAggregateStorageFreshStateViewer<TeacherAggregate, TeacherEvents, string> memEventStore
 
 #if RABBITMQ
 let balanceConsumer =
@@ -82,34 +83,34 @@ let rabbitMqTeacherStateViewer = teacherConsumer.GetAggregateState
 
 let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
 let balanceMessageSender =
-    let streamName = Balance.Version + Balance.StorageName
+    let streamName = BalanceAggregate.Version + BalanceAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get
 
-balanceConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Balance, BalanceEvents, string> pgEventStore)
-courseConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore)
-studentConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Student, StudentEvents, string> pgEventStore)
-teacherConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Teacher, TeacherEvents, string> pgEventStore)
+balanceConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<BalanceAggregate, BalanceEvents, string> pgEventStore)
+courseConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore)
+studentConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> pgEventStore)
+teacherConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<TeacherAggregate, TeacherEvents, string> pgEventStore)
 
 let courseMessageSender =
-    let streamName = Course.Version + Course.StorageName
+    let streamName = CourseAggregate.Version + CourseAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get
     
 let studentMessageSender =
-    let streamName = Student.Version + Student.StorageName
+    let streamName = StudentAggregate.Version + StudentAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get
 
 let teacherMessageSender =
-    let streamName = Teacher.Version + Teacher.StorageName
+    let streamName = TeacherAggregate.Version + TeacherAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get    
 
-aggregateMessageSenders.Add(Balance.Version+Balance.StorageName, balanceMessageSender)
-aggregateMessageSenders.Add(Course.Version+Course.StorageName, courseMessageSender)
-aggregateMessageSenders.Add(Student.Version+Student.StorageName, studentMessageSender)
-aggregateMessageSenders.Add(Teacher.Version+Teacher.StorageName, teacherMessageSender)
+aggregateMessageSenders.Add(BalanceAggregate.Version+BalanceAggregate.StorageName, balanceMessageSender)
+aggregateMessageSenders.Add(CourseAggregate.Version+CourseAggregate.StorageName, courseMessageSender)
+aggregateMessageSenders.Add(StudentAggregate.Version+StudentAggregate.StorageName, studentMessageSender)
+aggregateMessageSenders.Add(TeacherAggregate.Version+TeacherAggregate.StorageName, teacherMessageSender)
 
 let messageSenders =
     MessageSenders.MessageSender
@@ -711,9 +712,9 @@ let tests =
                 fun () ->
                     result
                         {
-                            let! (jackEvId, jack) = studentViewer jack.Id
+                            let! (jackEvId, StudentAggregate jack) = studentViewer jack.Id
                             let extraStreamsLocks =
-                                [((jack.Id, Student.Version + Student.StorageName), jackEvId)] |> Map.ofList
+                                [((jack.Id, StudentAggregate.Version + StudentAggregate.StorageName), jackEvId)] |> Map.ofList
 
                             let! constraintToBeMet =
                                 (not 
@@ -763,9 +764,9 @@ let tests =
                 fun () ->
                     result
                         {
-                            let! (jackEvId, jack) = studentViewer jack.Id
+                            let! (jackEvId, StudentAggregate jack) = studentViewer jack.Id
                             let extraStreamsLocks =
-                                [((jack.Id, Student.Version + Student.StorageName), jackEvId)] |> Map.ofList
+                                [((jack.Id, StudentAggregate.Version + StudentAggregate.StorageName), jackEvId)] |> Map.ofList
 
                             let! constraintToBeMet =
                                 (not 

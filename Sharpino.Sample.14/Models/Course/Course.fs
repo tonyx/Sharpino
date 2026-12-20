@@ -61,19 +61,4 @@ module Course =
                     return { this with Name = name }
                 }
             
-            static member Version = "_01"
-            static member StorageName = "_course"
-            static member SnapshotsInterval = 15
-            member this.Id = this.CourseId.Id
-
-            static member Deserialize(x: string): Result<Course, string> =
-                try
-                    JsonSerializer.Deserialize<Course> (x, jsonOptions) |> Ok
-                with    
-                | ex  ->
-                    Error (ex.Message)
-
-            member this.Serialize =
-                JsonSerializer.Serialize(this, jsonOptions)
-            
    

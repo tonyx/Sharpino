@@ -44,10 +44,3 @@ module Cart =
                     { this with Goods = this.Goods.Remove goodRef }
             }
 
-        static member StorageName = "_cart" 
-        static member Version = "_01"
-        static member Deserialize  x =
-            binarySerializer.Deserialize<Cart> x
-        member this.Serialize =
-            binarySerializer.Serialize this
-

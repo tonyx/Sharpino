@@ -44,10 +44,4 @@ module Site =
                             this with
                                 SiteConnections = connection :: this.SiteConnections
                         }
-                } 
-        static member StorageName = "_site"
-        static member Version = "_01"
-        static member Deserialize x = 
-            jsonPSerializer.Deserialize<Site> x
-        member this.Serialize = 
-            jsonPSerializer.Serialize this
+                }

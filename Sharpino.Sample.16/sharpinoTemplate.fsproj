@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -14,14 +14,17 @@
 <!--    <Compile Include="Models/Todo/Commands.fs" />-->
     
     <Compile Include="Models/Materials/Material.fs" />
-    <Compile Include="Models/Materials/Events.fs" />
-    <Compile Include="Models/Materials/Commands.fs" />
     <Compile Include="Models/Products/Product.fs" />
-    <Compile Include="Models/Products/Events.fs" />
-    <Compile Include="Models/Products/Commands.fs" />
     <Compile Include="Models/WorkOrders/WorkOrder.fs" />
-    <Compile Include="Models/WorkOrders/Events.fs" />
-    <Compile Include="Models/WorkOrders/Commands.fs" />
+    <Compile Include="Infrastructure/Materials/MaterialPersistence.fs" />
+    <Compile Include="Infrastructure/Materials/Events.fs" />
+    <Compile Include="Infrastructure/Materials/Commands.fs" />
+    <Compile Include="Infrastructure/Products/ProductPersistence.fs" />
+    <Compile Include="Infrastructure/Products/Events.fs" />
+    <Compile Include="Infrastructure/Products/Commands.fs" />
+    <Compile Include="Infrastructure/WorkOrders/WorkOrderPersistence.fs" />
+    <Compile Include="Infrastructure/WorkOrders/Events.fs" />
+    <Compile Include="Infrastructure/WorkOrders/Commands.fs" />
 <!--    <Compile Include="TodoManager.fs" />-->
     <Compile Include="MaterialManager.fs" />
     <Compile Include="Tests.fs" />

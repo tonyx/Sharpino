@@ -23,6 +23,7 @@ open FSharpPlus.Operators
 open FsToolkit.ErrorHandling
 open Sharpino.TransportTycoon.Transporter
 open Sharpino.TransportTycoon.TruckEvents
+open Sharpino.TransportTycoon.Infrastructure
 
 module TransportTycoon =
     
@@ -30,49 +31,49 @@ module TransportTycoon =
         {  notify = None
            notifyAggregate = None }
 
-    type TransportTycoon (eventStore: IEventStore<string>, messageSenders: MessageSenders, siteViewer:AggregateViewer<Site>, truckViewer: AggregateViewer<Transporter> ) =
+    type TransportTycoon (eventStore: IEventStore<string>, messageSenders: MessageSenders, siteViewer:AggregateViewer<SiteAggregate>, truckViewer: AggregateViewer<TransporterAggregate> ) =
             
         member this.Sites () = 
             result {
                 let! sites =
-                    StateView.getAllAggregateStates<Site, SiteEvents, string> eventStore
-                return sites |>> snd
+                    StateView.getAllAggregateStates<SiteAggregate, SiteEvents, string> eventStore
+                return sites |>> (snd >> fun (SiteAggregate s) -> s)
             }
             
         member this.Trucks () =
             result {
                 let! trucks =
-                    StateView.getAllAggregateStates<Transporter, TruckEvents, string> eventStore
-                return trucks |>> snd
+                    StateView.getAllAggregateStates<TransporterAggregate, TruckEvents, string> eventStore
+                return trucks |>> (snd >> fun (TransporterAggregate t) -> t)
             }
             
         member this.AddSite (site: Site) =
             result {
                 return!
-                    runInit<Site, SiteEvents, string> eventStore messageSenders site
+                    runInit<SiteAggregate, SiteEvents, string> eventStore messageSenders (SiteAggregate site)
             }
             
         member this.AddTruck (truck: Transporter) =
             result {
                 return!
-                    runInit<Transporter, TruckEvents, string> eventStore messageSenders truck
+                    runInit<TransporterAggregate, TruckEvents, string> eventStore messageSenders (TransporterAggregate truck)
             }
             
         member this.GetSite (siteRef: Guid) =
             result {
-                let! (_, site) = siteViewer siteRef
+                let! (_, SiteAggregate site) = siteViewer siteRef
                 return site
             }
             
         member this.GetTruck (truckRef: Guid) =
             result {
-                let! (_, truck) = truckViewer truckRef
+                let! (_, TransporterAggregate truck) = truckViewer truckRef
                 return truck
             }
             
         member this.PlaceTruckOnSite (truckId: Guid, siteId: Guid) =
             result {
-                let! (_, site) = siteViewer siteId 
+                let! (_, SiteAggregate site) = siteViewer siteId 
                 let setSite = TruckCommands.SetSite siteId
                 let placeTruck = SiteCommands.PlaceTruck truckId
                  
@@ -83,8 +84,8 @@ module TransportTycoon =
 
         member private this.ConnectSites (startConnection: Guid) (endConnection: Guid) (startPath: Guid) (endPath: Guid) (timeToTravel: int) (connectionType: ConnectionType) =
             result {
-                let! (_, startSite) = siteViewer startConnection
-                let! (_, endSite) = siteViewer endConnection
+                let! (_, SiteAggregate startSite) = siteViewer startConnection
+                let! (_, SiteAggregate endSite) = siteViewer endConnection
 
                 let startToEndConnection =
                     Connection.MkConnection endConnection startPath endPath connectionType timeToTravel
@@ -108,9 +109,9 @@ module TransportTycoon =
             result {
                 
                 let! transporters =
-                    StateView.getAllAggregateStates<Transporter, TruckEvents, string> eventStore
+                    StateView.getAllAggregateStates<TransporterAggregate, TruckEvents, string> eventStore
                 let transporters' =
-                    transporters |>> snd
+                    transporters |>> (snd >> fun (TransporterAggregate t) -> t)
                     
                 let transportersOnSite =
                     transporters'

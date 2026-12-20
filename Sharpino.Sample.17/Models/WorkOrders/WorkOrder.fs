@@ -1,10 +1,7 @@
 namespace sharpino.Template.Models
 
-open Sharpino
 open Sharpino.Template.Commons
 open FSharpPlus.Operators
-open Sharpino.Core
-open System.Text.Json
 open FsToolkit.ErrorHandling
 
     type WorkingItemState =
@@ -45,19 +42,19 @@ open FsToolkit.ErrorHandling
                         workingItems
                         |> List.isEmpty
                         |> not
-                        |> Result.ofBool "Working items must not be empty"
+                        |> Result.requireTrue "Working items must not be empty"
                     
                     let! allProductsAreUnique =
                         workingItems
                         |>> _.ProductId
                         |> List.distinct
                         |> List.length = workingItems.Length
-                        |> Result.ofBool "All working items must be unique"
+                        |> Result.requireTrue "All working items must be unique"
                         
                     let! allWorkingItemsPending =
                         workingItems
                         |> List.forall (fun (x: WorkingItem) -> x.State = Pending)
-                        |> Result.ofBool "All working items must be pending"
+                        |> Result.requireTrue "All working items must be pending"
                         
                     return {
                         WorkOrderId = WorkOrderId.New
@@ -84,7 +81,7 @@ open FsToolkit.ErrorHandling
                 result {
                     let! workingItem =
                         this.WorkingItems |> List.tryFind (fun x -> x.ProductId = productId)
-                        |> Result.ofOption "Working item not found"
+                        |> Result.requireSome "Working item not found"
                     let! stateMustBePending =
                         match workingItem.State with
                         | Pending -> Ok ()
@@ -106,7 +103,7 @@ open FsToolkit.ErrorHandling
                 result {
                     let! workingItem =
                         this.WorkingItems |> List.tryFind (fun x -> x.ProductId = productId)
-                        |> Result.ofOption "working item not found"
+                        |> Result.requireSome "working item not found"
                     let! stateMustBeStarted =
                         match workingItem.State with
                         | Started -> Ok ()
@@ -128,7 +125,7 @@ open FsToolkit.ErrorHandling
                 result {
                     let! workingItem =
                         this.WorkingItems |> List.tryFind (fun x -> x.ProductId = productId)
-                        |> Result.ofOption "working item not found"
+                        |> Result.requireSome "working item not found"
                     let! stateMustBeStarted =
                         match workingItem.State with
                         | Started -> Ok ()
@@ -157,22 +154,7 @@ open FsToolkit.ErrorHandling
                             x |> List.filter (fun (x: WorkingItem) -> x.State.IsFailed)
                             |> List.map (fun (x: WorkingItem) -> (x.ProductId, x.Quantity))
                         SomeFailed failedItems
-                | _ -> InProgress        
-                 
-            
-            member this.Id = this.WorkOrderId.Value
-            static member StorageName = "_WorkOrders"
-            static member Version = "_01"
-            
-            member this.Serialize =
-                (this, jsonOptions) |> JsonSerializer.Serialize
-            
-            static member
-                Deserialize (data: string) =
-                    try
-                        JsonSerializer.Deserialize<WorkOrder> (data, jsonOptions) |> Ok
-                    with
-                        | ex -> Error ex.Message
+                | _ -> InProgress
         
             
             

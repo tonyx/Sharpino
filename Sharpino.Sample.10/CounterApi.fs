@@ -21,6 +21,7 @@ open Sharpino.CommandHandler
 open Sharpino.Core
 open Sharpino.Sample._10.Models
 open Sharpino.Sample._10.Models.Counter
+open Sharpino.Sample._10.Infrastructure
 open Sharpino.Storage
 open FSharpPlus.Operators
 open FsToolkit.ErrorHandling
@@ -35,19 +36,19 @@ module CounterApi =
 type CounterApi
     (eventStore: IEventStore<byte[]>,
      messageSenders: MessageSenders,
-     counterStateViewer: AggregateViewer<Counter>,
-     accountStateViewer: AggregateViewer<Account>)
+     counterStateViewer: AggregateViewer<CounterAggregate>,
+     accountStateViewer: AggregateViewer<AccountAggregate>)
     =
     member this.CreateCounter (counter: Counter) =
         result
             {
-                let! result = runInit<Counter, CounterEvents, byte[]> eventStore messageSenders counter
+                let! result = runInit<CounterAggregate, CounterEvents, byte[]> eventStore messageSenders (CounterAggregate counter)
                 return result
             }
     member this.GetCounter (id: Guid) =
         result
             {
-                let! (_, result) = counterStateViewer id
+                let! (_, CounterAggregate result) = counterStateViewer id
                 return result
             }
     member this.IncrementCounter (id: Guid) =
@@ -55,19 +56,19 @@ type CounterApi
             {
                 let! counter = this.GetCounter id
                 let! result = 
-                    runAggregateCommand<Counter, CounterEvents, byte[]> id eventStore messageSenders Increment
+                    runAggregateCommand<CounterAggregate, CounterEvents, byte[]> id eventStore messageSenders Increment
                 return result
             }
     member this.CreateAccount (account: Account) =
         result
             {
-                let! result = runInit<Account, AccountEvents, byte[]> eventStore messageSenders account
+                let! result = runInit<AccountAggregate, AccountEvents, byte[]> eventStore messageSenders (AccountAggregate account)
                 return result
             }
     member this.GetAccount (id: Guid) =
         result
             {
-                let! (_, result) = accountStateViewer id
+                let! (_, AccountAggregate result) = accountStateViewer id
                 return result
             }        
             
@@ -75,14 +76,14 @@ type CounterApi
         result
             {
                 return!
-                    runNAggregateCommands<Counter, CounterEvents, byte[]> ids eventStore messageSenders ([0 .. ids.Length - 1] |>> (fun _ -> Increment))
+                    runNAggregateCommands<CounterAggregate, CounterEvents, byte[]> ids eventStore messageSenders ([0 .. ids.Length - 1] |>> (fun _ -> Increment))
             }
 
     member this.IncrementManyCountersAsync (ids: List<Guid>) =
         taskResult
             {
                 return!
-                    runNAggregateCommandsMdAsync<Counter, CounterEvents, byte[]> ids eventStore messageSenders "md" ([0 .. ids.Length - 1] |>> (fun _ -> Increment)) None
+                    runNAggregateCommandsMdAsync<CounterAggregate, CounterEvents, byte[]> ids eventStore messageSenders "md" ([0 .. ids.Length - 1] |>> (fun _ -> Increment)) None
             }
     
     member this.IncrementCountersAndAccounts (counterIds: List<Guid>, accountIds: List<Guid>) =
@@ -91,12 +92,12 @@ type CounterApi
                 let! preExecutedAggregateCommands =
                     counterIds
                     |> List.traverseResultM (fun id ->
-                        preExecuteAggregateCommandMd<Counter, CounterEvents, byte[]> id eventStore messageSenders "md" Increment
+                        preExecuteAggregateCommandMd<CounterAggregate, CounterEvents, byte[]> id eventStore messageSenders "md" Increment
                     )
                 let! preExecuteAggregateCommands2 =
                     accountIds
                     |> List.traverseResultM (fun id ->
-                        preExecuteAggregateCommandMd<Account, AccountEvents, byte[]> id eventStore messageSenders "md" (AddAmount 1)
+                        preExecuteAggregateCommandMd<AccountAggregate, AccountEvents, byte[]> id eventStore messageSenders "md" (AddAmount 1)
                     )
                 let totalPreExecutedAggregateCommands =
                     preExecutedAggregateCommands @ preExecuteAggregateCommands2

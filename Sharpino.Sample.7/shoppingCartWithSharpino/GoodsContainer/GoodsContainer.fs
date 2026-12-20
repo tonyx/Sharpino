@@ -31,12 +31,3 @@ module GoodsContainer =
         member        
             this.AddCart(cartRef: Guid) =
                 { this with CartRefs = cartRef :: this.CartRefs } |> Ok
-                
-        static member Zero = {GoodRefs = []; CartRefs = []}
-        static member StorageName = "_goodsContainer"
-        static member Version = "_01"
-        static member SnapshotsInterval = 15
-        static member Deserialize x =
-            jsonPSerializer.Deserialize<GoodsContainer> x 
-        member this.Serialize =
-            this |> jsonPSerializer.Serialize

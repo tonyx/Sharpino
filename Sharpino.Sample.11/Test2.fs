@@ -17,6 +17,7 @@ open DotNetEnv
 open Sharpino.Sample._11.Student2
 open Sharpino.Sample._11.StudentEvents2
 open Sharpino.Sample._11.StudentManager2
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Storage
 
 Env.Load() |> ignore
@@ -25,12 +26,12 @@ let connection  = Environment.GetEnvironmentVariable("CONNECTION_STRING")
 let pgEventStore:IEventStore<string> = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Student2.Version Student2.StorageName
-    pgEventStore.ResetAggregateStream Student2.Version Student2.StorageName
+    pgEventStore.Reset Student2Aggregate.Version Student2Aggregate.StorageName
+    pgEventStore.ResetAggregateStream Student2Aggregate.Version Student2Aggregate.StorageName
     AggregateCache3.Instance.Clear()
     
-let studentViewer = getAggregateStorageFreshStateViewer<Student2, StudentEvents2, string> pgEventStore
-let allStudentsViewer = fun () ->StateView.getAllAggregateStates<Student2, StudentEvents2, string> pgEventStore  
+let studentViewer = getAggregateStorageFreshStateViewer<Student2Aggregate, StudentEvents2, string> pgEventStore
+let allStudentsViewer = fun () ->StateView.getAllAggregateStates<Student2Aggregate, StudentEvents2, string> pgEventStore  
 
 let studentManager2: StudentManager2 =
     StudentManager2

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -10,13 +10,15 @@
   <ItemGroup>
     <Compile Include="Definitions.fs" />
     <Compile Include="Domain/Site/Site.fs" />
-    <Compile Include="Domain/Site/Events.fs" />
-    <Compile Include="Domain/Site/Commands.fs" />
-    <Compile Include="Domain/Site/Consumer.fs" />
     <Compile Include="Domain/Truck/Transporter.fs" />
-    <Compile Include="Domain/Truck/Events.fs" />
-    <Compile Include="Domain/Truck/Commands.fs" />
-    <Compile Include="Domain/Truck/Consumer.fs" />
+    <Compile Include="Infrastructure/Site/SitePersistence.fs" />
+    <Compile Include="Infrastructure/Site/Events.fs" />
+    <Compile Include="Infrastructure/Site/Commands.fs" />
+    <Compile Include="Infrastructure/Site/Consumer.fs" />
+    <Compile Include="Infrastructure/Truck/TransporterPersistence.fs" />
+    <Compile Include="Infrastructure/Truck/Events.fs" />
+    <Compile Include="Infrastructure/Truck/Commands.fs" />
+    <Compile Include="Infrastructure/Truck/Consumer.fs" />
     
     <Compile Include="TyconTransport.fs" />
     <Compile Include="Tests/NetworkTests.fs" />

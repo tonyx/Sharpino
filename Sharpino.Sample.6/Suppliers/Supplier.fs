@@ -23,15 +23,7 @@ module Supplier =
         member this.ChangePhone(newPhone: string) =
                Supplier(this.Id, this.Name, this.Email, newPhone) |> Ok
         member this.ChangeEmail(newEmail: string) =
-               Supplier(this.Id, this.Name, newEmail, this.Phone) |> Ok
-        static member Deserialize json =
-            serializer.Deserialize<Supplier> json
-        static member StorageName =
-            "_supplier"
-        static member Version =
-            "_01"
-        member this.Serialize = 
-            serializer.Serialize this    
+               Supplier(this.Id, this.Name, newEmail, this.Phone) |> Ok    
         
             
         

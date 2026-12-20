@@ -37,14 +37,15 @@ open Sharpino.Sample._9.Balance
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 open Sharpino.Sample._9
+open Sharpino.Sample._9.Infrastructure
 open CourseManagerAsync
 open System.Threading
 
 
-let courseViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<Course, CourseEvents, string> pgEventStore ct 
-let studentViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<Student, StudentEvents, string> pgEventStore ct 
-let teacherViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<Teacher, TeacherEvents, string> pgEventStore ct 
-let balanceViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<Balance, BalanceEvents, string> pgEventStore ct 
+let courseViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<CourseAggregate, CourseEvents, string> pgEventStore ct 
+let studentViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<StudentAggregate, StudentEvents, string> pgEventStore ct 
+let teacherViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<TeacherAggregate, TeacherEvents, string> pgEventStore ct 
+let balanceViewerAsync = fun ct -> getAggregateStorageFreshStateViewerAsync<BalanceAggregate, BalanceEvents, string> pgEventStore ct 
 
 let mkCourseManagerAsync =
     fun () ->
@@ -87,9 +88,9 @@ let tests =
                         fun (ct: CancellationToken) ->
                             taskResult
                                 {
-                                    let! (jackEvId, jack) = studentViewerAsync (ct |> Some) jack.Id 
+                                    let! (jackEvId, StudentAggregate jack) = studentViewerAsync (ct |> Some) jack.Id 
                                     let extraStreamsLocks =
-                                        [((jack.Id, Student.Version + Student.StorageName), jackEvId)] |> Map.ofList
+                                        [((jack.Id, StudentAggregate.Version + StudentAggregate.StorageName), jackEvId)] |> Map.ofList
 
                                     let! constraintToBeMet =
                                         (not 
@@ -130,9 +131,9 @@ let tests =
                         fun (ct: CancellationToken) ->
                             taskResult
                                 {
-                                    let! (jackEvId, jack) = studentViewerAsync (ct |> Some) jack.Id 
+                                    let! (jackEvId, StudentAggregate jack) = studentViewerAsync (ct |> Some) jack.Id 
                                     let extraStreamsLocks =
-                                        [((jack.Id, Student.Version + Student.StorageName), jackEvId)] |> Map.ofList
+                                        [((jack.Id, StudentAggregate.Version + StudentAggregate.StorageName), jackEvId)] |> Map.ofList
 
                                     let! constraintToBeMet =
                                         (not 

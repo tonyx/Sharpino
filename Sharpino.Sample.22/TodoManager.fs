@@ -13,6 +13,7 @@ open Sharpino.Storage
 open Sharpino.Template.Models
 open Sharpino.Template.Models.Details
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.MemoryStorage
 
 open FsToolkit.ErrorHandling
@@ -20,26 +21,26 @@ open System
 
 module TodosManager =
 
-    type TodoManager (messageSenders: MessageSenders, eventStore: IEventStore<string>, todosViewer: AggregateViewer<Todo>, usersViewer: AggregateViewer<User>) =
+    type TodoManager (messageSenders: MessageSenders, eventStore: IEventStore<string>, todosViewer: AggregateViewer<TodoAggregate>, usersViewer: AggregateViewer<UserAggregate>) =
         new() =
             let memoryStorage = new MemoryStorage()
-            let todosViewer: AggregateViewer<Todo> = fun id -> getAggregateStorageFreshStateViewer<Todo, TodoEvents, string> memoryStorage id
-            let usersViewer: AggregateViewer<User> = fun id -> getAggregateStorageFreshStateViewer<User, UserEvents, string> memoryStorage id
+            let todosViewer: AggregateViewer<TodoAggregate> = fun id -> getAggregateStorageFreshStateViewer<TodoAggregate, TodoEvents, string> memoryStorage id
+            let usersViewer: AggregateViewer<UserAggregate> = fun id -> getAggregateStorageFreshStateViewer<UserAggregate, UserEvents, string> memoryStorage id
             TodoManager(NoSender, memoryStorage, todosViewer, usersViewer)
         
         member this.AddTodo (todo: Todo) =
             result
                 {
                     return!
-                        todo
-                        |> runInit<Todo, TodoEvents, string> eventStore  messageSenders 
+                        TodoAggregate todo
+                        |> runInit<TodoAggregate, TodoEvents, string> eventStore  messageSenders 
                 }
         member this.AddUser (user: User) =
             result
                 {
                     return!
-                        user
-                        |> runInit<User, UserEvents, string> eventStore messageSenders
+                        UserAggregate user
+                        |> runInit<UserAggregate, UserEvents, string> eventStore messageSenders
                 }
 
         member this.AssignTodo (userId: UserId) (todoId: TodoId) =
@@ -47,7 +48,7 @@ module TodosManager =
                 {
                     return!
                         UserCommands.AssignTodo todoId
-                        |> runAggregateCommand<User, UserEvents, string> userId.Value eventStore messageSenders
+                        |> runAggregateCommand<UserAggregate, UserEvents, string> userId.Value eventStore messageSenders
                 }
 
         member this.DetachTodo (userId: UserId) (todoId: TodoId) =
@@ -55,27 +56,27 @@ module TodosManager =
                 {
                     return!
                         UserCommands.DetachTodo todoId
-                        |> runAggregateCommand<User, UserEvents, string> userId.Value eventStore messageSenders
+                        |> runAggregateCommand<UserAggregate, UserEvents, string> userId.Value eventStore messageSenders
                 }
 
         member this.GetAllTodos () =
             result
                 {
-                    let! todos = StateView.getAggregateStatesInATimeInterval<Todo, TodoEvents, string> eventStore DateTime.MinValue DateTime.MaxValue
-                    return (todos |>> snd)
+                    let! todos = StateView.getAggregateStatesInATimeInterval<TodoAggregate, TodoEvents, string> eventStore DateTime.MinValue DateTime.MaxValue
+                    return (todos |> List.map (fun (_, TodoAggregate t) -> t))
                 }
 
 
         member this.GetTodosOfUser (userId: UserId) =
             result
                 {
-                    let! _, user = usersViewer userId.Value
+                    let! _, UserAggregate user = usersViewer userId.Value
                     let! todos = 
                         user.Todos 
                         |> List.map (fun todoId -> todoId.Value |> todosViewer) 
                         |> Result.sequence
 
-                    return todos |>> snd  |> List.ofArray
+                    return todos |> List.ofArray |> List.map (fun (_, TodoAggregate t) -> t)
                 }
 
         member this.GetUserDetails (userId: UserId) =
@@ -85,7 +86,7 @@ module TodosManager =
                         fun () ->
                             result
                                 {
-                                    let! _, user = usersViewer userId.Value
+                                    let! _, UserAggregate user = usersViewer userId.Value
                                     let! todos = 
                                         this.GetTodosOfUser userId
                                     return (user, todos)
@@ -100,7 +101,7 @@ module TodosManager =
                             } 
                             :> RefreshableAsync<UserDetails>
                             ,
-                            userId.Value:: (todos |> List.map _.Id)
+                            userId.Value:: (todos |> List.map (fun t -> t.TodoId.Value))
                     }
             let key = DetailsCacheKey.OfType typeof<UserDetails> userId.Value 
             StateView.getRefreshableDetails<UserDetails> detailsBuilder key
@@ -110,7 +111,7 @@ module TodosManager =
                 {
                     return!
                         TodoCommands.Rename newName
-                        |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders
+                        |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders
                 }
 
         member this.RenameUser (id: UserId) (newName: string) =
@@ -118,7 +119,7 @@ module TodosManager =
                 {
                     return!
                         UserCommands.Rename newName
-                        |> runAggregateCommand<User, UserEvents, string> id.Value eventStore messageSenders
+                        |> runAggregateCommand<UserAggregate, UserEvents, string> id.Value eventStore messageSenders
                 }
 
         member this.Start (id: TodoId) =
@@ -126,19 +127,19 @@ module TodosManager =
                 {
                     return!  
                         Activate DateTime.Now
-                        |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders
+                        |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders
                 }
         member this.Complete (id: TodoId) =
             result
                 {
                     return! 
                         Complete DateTime.Now
-                        |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders 
+                        |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders 
                 }
         member this.GetTodo (id: TodoId) =
             result
                 {
-                    let! _, result = todosViewer id.Value
+                    let! _, TodoAggregate result = todosViewer id.Value
                     return result
                 }
                 
@@ -146,16 +147,16 @@ module TodosManager =
             result
                 {
                     return!
-                        runDelete<Todo, TodoEvents, string> eventStore messageSenders id.Value (fun _ -> true)
+                        runDelete<TodoAggregate, TodoEvents, string> eventStore messageSenders id.Value (fun _ -> true)
                 }
 
         member this.GetTodosAsync (?ct: CancellationToken) =
             taskResult
                 {
                     let ct = defaultArg ct CancellationToken.None
-                    let! todos = StateView.getAggregateStatesInATimeIntervalAsync<Todo, TodoEvents, string> eventStore DateTime.MinValue DateTime.MaxValue  (ct |> Some)
+                    let! todos = StateView.getAggregateStatesInATimeIntervalAsync<TodoAggregate, TodoEvents, string> eventStore DateTime.MinValue DateTime.MaxValue  (ct |> Some)
                     return 
                         todos 
-                        |>> snd 
+                        |> List.map (fun (_, TodoAggregate t) -> t)
                 }
 

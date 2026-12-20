@@ -37,15 +37,3 @@ module Stadium =
 
         member this.GetRowReferences () =
             this.rowReferences |> List.map snd
-        member this.Id = 
-            UniqueStadiumId
-        static member StorageName =
-            "_stadium"
-        static member Version =
-            "_01"
-        static member SnapshotsInterval =
-            15
-        static member Deserialize (json: string) =
-            jsonPSerializer.Deserialize<Stadium> json
-        member this.Serialize =
-            this |> jsonPSerializer.Serialize

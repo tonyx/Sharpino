@@ -65,20 +65,5 @@ module Student =
                         }
                 }
             
-        static member Version = "_01"
-        static member StorageName = "_person"
-        static member SnapshotsInterval = 15
-        member this.Id = this.StudentId.Id
-         
-        static member Deserialize(x: string) =
-            try
-                JsonSerializer.Deserialize<Student> (x, jsonOptions) |> Ok
-            with
-            | ex ->
-                Error (ex.Message)
-            
-        member this.Serialize =
-            JsonSerializer.Serialize (this, jsonOptions)
-            
         
 

@@ -30,20 +30,6 @@ module Enrollment =
                         }
                 }
         
-        member this.Id = this.EnrollmentId.Id
-        static member Version = "_01"
-        static member StorageName = "_Enrollments"
-        
-        static member Deserialize (x: string): Result<Enrollments, string> =
-            try
-                let enrollments = JsonSerializer.Deserialize<Enrollments> (x, jsonOptions)
-                Ok enrollments
-            with
-                | ex -> Error ex.Message
-            
-        member this.Serialize =
-            JsonSerializer.Serialize (this, jsonOptions)
-        
         
             
             

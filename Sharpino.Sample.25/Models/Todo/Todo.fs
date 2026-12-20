@@ -1,10 +1,7 @@
 namespace Sharpino.Template.Models
 open Sharpino.Template.Commons
-open Sharpino.Core
-open System.Text.Json
 open FsToolkit.ErrorHandling
 open System
-open Sharpino
 
     type State =
         | Added of DateTime
@@ -57,19 +54,6 @@ open Sharpino
                     PrivateData = privateData
             } 
             |> Ok
-
-
-        member this.Id = this.TodoId.Value
-        static member StorageName = "_Todo"
-        static member Version = "_01"
-        member this.Serialize = 
-            (this, jsonOptions) |> JsonSerializer.Serialize
-        static member Deserialize (data: string) =
-            try
-                let todo = JsonSerializer.Deserialize<Todo> (data, jsonOptions)
-                Ok todo
-            with
-                | ex -> Error ex.Message
         
         
 

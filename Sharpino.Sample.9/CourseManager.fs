@@ -17,6 +17,7 @@ open Sharpino.Sample._9.StudentEvents
 open Sharpino.Sample._9.StudentCommands
 open Sharpino.Sample._9.Teacher
 open Sharpino.Sample._9.TeacherEvents
+open Sharpino.Sample._9.Infrastructure
 open Sharpino.Storage
 open Sharpino
 open System
@@ -24,18 +25,18 @@ open System.Threading
 
 type CourseManager
     (eventStore: IEventStore<string>,
-     courseViewer: AggregateViewer<Course>,
-     historyCourseViewer: AggregateViewer<Course>,
-     studentViewer: AggregateViewer<Student>,
-     balanceViewer: AggregateViewer<Balance>,
-     teacherViewer: AggregateViewer<Teacher>,
+     courseViewer: AggregateViewer<CourseAggregate>,
+     historyCourseViewer: AggregateViewer<CourseAggregate>,
+     studentViewer: AggregateViewer<StudentAggregate>,
+     balanceViewer: AggregateViewer<BalanceAggregate>,
+     teacherViewer: AggregateViewer<TeacherAggregate>,
      initialBalance: Balance,
      messageSenders: MessageSenders
     ) =
    
     do
         let initialized =
-            runInit<Balance, BalanceEvents, string> eventStore messageSenders initialBalance
+            runInit<BalanceAggregate, BalanceEvents, string> eventStore messageSenders (BalanceAggregate initialBalance)
         match initialized with
         | Error e -> raise (Exception $"Could not initialize balance. Error: {e}")
         | Ok _ -> ()
@@ -43,7 +44,7 @@ type CourseManager
     member this.Balance =
         result
             {
-                let! (_, balance) = balanceViewer initialBalance.Id
+                let! (_, BalanceAggregate balance) = balanceViewer initialBalance.Id
                 return balance
             }
     
@@ -51,26 +52,26 @@ type CourseManager
         result
             {
                 return!
-                    runInit<Student, StudentEvents, string> eventStore messageSenders student
+                    runInit<StudentAggregate, StudentEvents, string> eventStore messageSenders (StudentAggregate student)
             }
     
     member this.AddTeacher (teacher: Teacher) =
         result
             {
                 return!
-                    runInit<Teacher, TeacherEvents, string> eventStore messageSenders teacher
+                    runInit<TeacherAggregate, TeacherEvents, string> eventStore messageSenders (TeacherAggregate teacher)
             }
     member this.GetTeacher (id: Guid) =
         result
             {
-                let! (_, teacher) = teacherViewer id
+                let! (_, TeacherAggregate teacher) = teacherViewer id
                 return teacher
             }
     
     member this.GetHistoryCourse (id: Guid) =
         result
             {
-                let! (_, course) = historyCourseViewer id
+                let! (_, CourseAggregate course) = historyCourseViewer id
                 return course
             }        
     
@@ -79,30 +80,30 @@ type CourseManager
             {
                 let! teacher = this.GetTeacher id
                 return!
-                    runDelete<Teacher, TeacherEvents, string> eventStore messageSenders id (fun teacher -> teacher.Courses.Length = 0)
+                    runDelete<TeacherAggregate, TeacherEvents, string> eventStore messageSenders id (fun (TeacherAggregate teacher) -> teacher.Courses.Length = 0)
             }
             
     member this.AddTeacherToCourse (teacherId: Guid, courseId: Guid) =
         result
             {
-                let! _, course = courseViewer courseId
-                let! _, teacher = teacherViewer teacherId
+                let! _, CourseAggregate course = courseViewer courseId
+                let! _, TeacherAggregate teacher = teacherViewer teacherId
                 let assignTeacherToCourse = TeacherCommands.AddCourse course.Id
                 let assignCourseToTeacher = CourseCommands.AddTeacher teacher.Id
                 return!
-                    runTwoAggregateCommands<Teacher, TeacherEvents, Course, CourseEvents, string>
+                    runTwoAggregateCommands<TeacherAggregate, TeacherEvents, CourseAggregate, CourseEvents, string>
                         teacherId courseId eventStore messageSenders assignTeacherToCourse assignCourseToTeacher
             }        
    
     member this.AddTeacherToCourseConsideringIncompatibilities2 (teacherId: Guid, courseId: Guid, crossAggregatesConstraint) =
         taskResult
             {
-                let! _, course = courseViewer courseId
-                let! _, teacher = teacherViewer teacherId
+                let! _, CourseAggregate course = courseViewer courseId
+                let! _, TeacherAggregate teacher = teacherViewer teacherId
                 let assignTeacherToCourse = TeacherCommands.AddCourse course.Id
                 let assignCourseToTeacher = CourseCommands.AddTeacher teacher.Id
                 let! result =
-                    forceRunTwoNAggregateCommandsMdAsync2<Teacher, TeacherEvents, Course, CourseEvents, string>
+                    forceRunTwoNAggregateCommandsMdAsync2<TeacherAggregate, TeacherEvents, CourseAggregate, CourseEvents, string>
                         [teacherId] [courseId] eventStore messageSenders "md" [assignTeacherToCourse] [assignCourseToTeacher] crossAggregatesConstraint None
                 return result 
             }
@@ -110,7 +111,7 @@ type CourseManager
     member this.GetStudent (id: Guid) =
         result
             {
-                let! (_, student) = studentViewer id
+                let! (_, StudentAggregate student) = studentViewer id
                 return student
             }
     
@@ -119,7 +120,7 @@ type CourseManager
             {
                 let foundCourseCreation = BalanceCommands.PayCourseCreationFee course.Id
                 return!
-                    runInitAndAggregateCommand<Balance, BalanceEvents, Course, string> initialBalance.Id eventStore messageSenders course foundCourseCreation
+                    runInitAndAggregateCommand<BalanceAggregate, BalanceEvents, CourseAggregate, string> initialBalance.Id eventStore messageSenders (CourseAggregate course) foundCourseCreation
             }
     member this.AddCourseAsync (course: Course, ?ct: CancellationToken) =
         taskResult
@@ -127,14 +128,14 @@ type CourseManager
                 let ct = defaultArg ct CancellationToken.None
                 let foundCourseCreation = BalanceCommands.PayCourseCreationFee course.Id
                 let! result =
-                    runInitAndAggregateCommandMdAsync<Balance, BalanceEvents, Course, string> initialBalance.Id eventStore messageSenders course "md" foundCourseCreation (Some ct)
+                    runInitAndAggregateCommandMdAsync<BalanceAggregate, BalanceEvents, CourseAggregate, string> initialBalance.Id eventStore messageSenders (CourseAggregate course) "md" foundCourseCreation (Some ct)
                 return result
             }
     
     member this.GetCourse (id: Guid) =
         result
             {
-                let! (_, course) = courseViewer id
+                let! (_, CourseAggregate course) = courseViewer id
                 return course
             }
             
@@ -150,15 +151,15 @@ type CourseManager
                 match course.Teachers with
                 | [] ->
                     return!
-                        runDeleteAndAggregateCommandMd<Course, CourseEvents, Balance, BalanceEvents, string>
-                            eventStore messageSenders "metadata" id initialBalance.Id payCourseCancellationFees (fun course -> course.Students.Length = 0)
+                        runDeleteAndAggregateCommandMd<CourseAggregate, CourseEvents, BalanceAggregate, BalanceEvents, string>
+                            eventStore messageSenders "metadata" id initialBalance.Id payCourseCancellationFees (fun (CourseAggregate course) -> course.Students.Length = 0)
                 
                 | teacherIds ->
-                    let unsubscribeTeacherFromCourses: List<AggregateCommand<Teacher, TeacherEvents>> =
+                    let unsubscribeTeacherFromCourses: List<AggregateCommand<TeacherAggregate, TeacherEvents>> =
                         teacherIds
                         |> List.map (fun _ -> TeacherCommands.RemoveCourse id)
                     return!
-                        runDeleteAndTwoNAggregateCommandsMd<Course, CourseEvents, Balance, BalanceEvents, Teacher, TeacherEvents, string>
+                        runDeleteAndTwoNAggregateCommandsMd<CourseAggregate, CourseEvents, BalanceAggregate, BalanceEvents, TeacherAggregate, TeacherEvents, string>
                             eventStore
                             messageSenders
                             "metadata"
@@ -167,7 +168,7 @@ type CourseManager
                             teacherIds
                             [payCourseCancellationFees]
                             unsubscribeTeacherFromCourses
-                            (fun course -> course.Students.Length = 0)
+                            (fun (CourseAggregate course) -> course.Students.Length = 0)
             }
             
     member this.DeleteStudent (id: Guid) =
@@ -175,7 +176,7 @@ type CourseManager
             {
                 let! student = this.GetStudent id
                 return!
-                    runDelete<Student, StudentEvents, string> eventStore messageSenders id (fun student -> student.Courses.Length = 0)
+                    runDelete<StudentAggregate, StudentEvents, string> eventStore messageSenders id (fun (StudentAggregate student) -> student.Courses.Length = 0)
             }
              
     member this.SubscribeStudentToCourse (studentId: Guid) (courseId: Guid) =

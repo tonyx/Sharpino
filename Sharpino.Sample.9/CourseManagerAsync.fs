@@ -18,6 +18,7 @@ open Sharpino.Sample._9.StudentEvents
 open Sharpino.Sample._9.StudentCommands
 open Sharpino.Sample._9.Teacher
 open Sharpino.Sample._9.TeacherEvents
+open Sharpino.Sample._9.Infrastructure
 open Sharpino.Storage
 open Sharpino
 open System
@@ -29,15 +30,15 @@ type CourseManagerAsync
     (
         eventStore: IEventStore<string>,
         messageSenders: MessageSenders,
-        courseViewerAsync: AggregateViewerAsync2<Course>,
-        studentViewerAsync: AggregateViewerAsync2<Student>,
-        teacherViewerAsync: AggregateViewerAsync2<Teacher>,
-        balanceViewerAsync: AggregateViewerAsync2<Balance>,
+        courseViewerAsync: AggregateViewerAsync2<CourseAggregate>,
+        studentViewerAsync: AggregateViewerAsync2<StudentAggregate>,
+        teacherViewerAsync: AggregateViewerAsync2<TeacherAggregate>,
+        balanceViewerAsync: AggregateViewerAsync2<BalanceAggregate>,
         initialBalance: Balance
     ) =
     do
         let initialized = 
-            runInit<Balance, BalanceEvents, string> eventStore messageSenders initialBalance
+            runInit<BalanceAggregate, BalanceEvents, string> eventStore messageSenders (BalanceAggregate initialBalance)
         match initialized with
         | Error e -> raise (Exception $"Could not initialize balance. Error: {e}")
         | Ok _ -> ()
@@ -45,7 +46,7 @@ type CourseManagerAsync
     member this.Balance = 
         taskResult
             {
-                let! (_, balance) = balanceViewerAsync None initialBalance.Id
+                let! (_, BalanceAggregate balance) = balanceViewerAsync None initialBalance.Id
                 return balance
             }
 
@@ -54,7 +55,7 @@ type CourseManagerAsync
             {
                 let ct = defaultArg ct CancellationToken.None
                 return!    
-                    runInitAsync<Student, StudentEvents, string> eventStore messageSenders student (Some ct)
+                    runInitAsync<StudentAggregate, StudentEvents, string> eventStore messageSenders (StudentAggregate student) (Some ct)
             }
 
     member this.AddTeacherAsync (teacher: Teacher, ?ct: CancellationToken) =
@@ -62,7 +63,7 @@ type CourseManagerAsync
             {
                 let ct = defaultArg ct CancellationToken.None
                 return!    
-                    runInitAsync<Teacher, TeacherEvents, string> eventStore messageSenders teacher (Some ct)
+                    runInitAsync<TeacherAggregate, TeacherEvents, string> eventStore messageSenders (TeacherAggregate teacher) (Some ct)
             }
 
     member this.GetTeacherAsync (id: Guid, ?ct: CancellationToken) =
@@ -94,7 +95,7 @@ type CourseManagerAsync
             {
                 let ct = defaultArg ct CancellationToken.None
                 return!    
-                    runInitAsync<Course, CourseEvents, string> eventStore messageSenders course (Some ct)
+                    runInitAsync<CourseAggregate, CourseEvents, string> eventStore messageSenders (CourseAggregate course) (Some ct)
             }
     
     member this.SubscribeStudentAsync (studentId: Guid, courseId: Guid, ?ct: CancellationToken) =
@@ -106,7 +107,7 @@ type CourseManagerAsync
                 let addCourseToStudent = StudentCommands.AddCourse courseId
                 let addStudentToCourse = CourseCommands.AddStudent studentId
                 let! result =
-                    runTwoNAggregateCommandsMdAsync<Student, StudentEvents, Course, CourseEvents, string> 
+                    runTwoNAggregateCommandsMdAsync<StudentAggregate, StudentEvents, CourseAggregate, CourseEvents, string> 
                         [studentId] 
                         [courseId] 
                         eventStore 
@@ -121,12 +122,12 @@ type CourseManagerAsync
     member this.ConditionallyAddTeacher (teacherId: Guid, courseId: Guid, crossAggregatesConstraint, ?ct: CancellationToken) =
         taskResult
             {
-                let! _, course = courseViewerAsync ct  courseId
-                let! _, teacher = teacherViewerAsync ct teacherId
+                let! _, CourseAggregate course = courseViewerAsync ct  courseId
+                let! _, TeacherAggregate teacher = teacherViewerAsync ct teacherId
                 let assignTeacherToCourse = TeacherCommands.AddCourse course.Id
                 let assignCourseToTeacher = CourseCommands.AddTeacher teacher.Id
                 let! result =
-                    forceRunTwoNAggregateCommandsMdAsync3<Teacher, TeacherEvents, Course, CourseEvents, string>
+                    forceRunTwoNAggregateCommandsMdAsync3<TeacherAggregate, TeacherEvents, CourseAggregate, CourseEvents, string>
                         [teacherId] [courseId] eventStore messageSenders "md" [assignTeacherToCourse] [assignCourseToTeacher] crossAggregatesConstraint None
                 return result 
             }

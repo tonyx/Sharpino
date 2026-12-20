@@ -14,6 +14,7 @@ open Sharpino.Sample._11.CourseManager
 open DotNetEnv
 open Sharpino.Sample._11.Student
 open Sharpino.Sample._11.StudentEvents
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Sanitizer
 open Sharpino.Storage
 
@@ -24,19 +25,19 @@ let connection =
 let pgEventStore:IEventStore<byte[]> = PgBinaryStore.PgBinaryStore connection
 
 let setUp () =
-    pgEventStore.Reset Student.Version Student.StorageName
-    pgEventStore.ResetAggregateStream Student.Version Student.StorageName
-    pgEventStore.Reset Course.Version Course.StorageName
-    pgEventStore.ResetAggregateStream Course.Version Course.StorageName
+    pgEventStore.Reset StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.ResetAggregateStream StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.Reset CourseAggregate.Version CourseAggregate.StorageName
+    pgEventStore.ResetAggregateStream CourseAggregate.Version CourseAggregate.StorageName
     AggregateCache3.Instance.Clear()
 
-let courseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, byte[]> pgEventStore
-let studentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, byte[]> pgEventStore
+let courseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, byte[]> pgEventStore
+let studentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, byte[]> pgEventStore
 
 let courseViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Course, CourseEvents, byte[]> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<CourseAggregate, CourseEvents, byte[]> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously
 let studentViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Student, StudentEvents, byte[]> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<StudentAggregate, StudentEvents, byte[]> pgEventStore None id |> Async.AwaitTask |> Async.RunSynchronously
 
 let courseManager = CourseManager(pgEventStore, courseViewer, studentViewer, MessageSenders.NoSender)
 let courseManagerAsync = CourseManager(pgEventStore, courseViewerAsync, studentViewerAsync, MessageSenders.NoSender)
@@ -66,13 +67,13 @@ let tests =
                 let studentCreated = courseManager.AddStudent student
                 Expect.isTrue studentCreated.IsOk "student created"
 
-                let lastEventId = pgEventStore.TryGetLastAggregateEventId Student.Version Student.StorageName student.Id |> Option.defaultValue 0
+                let lastEventId = pgEventStore.TryGetLastAggregateEventId StudentAggregate.Version StudentAggregate.StorageName student.Id |> Option.defaultValue 0
 
                 // Inject corrupt event into student aggregate stream (invalid binary bytes)
                 let corruptBytes: byte[] = [| 0uy; 1uy; 2uy; 3uy; 4uy |]
                 let insertRes =
                     pgEventStore.AddAggregateEventsMd
-                        lastEventId Student.Version Student.StorageName student.Id "corrupt test" [corruptBytes]
+                        lastEventId StudentAggregate.Version StudentAggregate.StorageName student.Id "corrupt test" [corruptBytes]
                 Expect.isOk insertRes "Corrupt event inserted"
 
                 // Unforgiving evolve fails
@@ -82,7 +83,7 @@ let tests =
 
                 // Run aggregate sanitization using StudentNoOp
                 let sanitizeRes =
-                    Sharpino.Sanitizer.sanitizeAggregateStream<Student, StudentEvents, byte[]>
+                    Sharpino.Sanitizer.sanitizeAggregateStream<StudentAggregate, StudentEvents, byte[]>
                         pgEventStore
                         student.Id
                         StudentEvents.StudentNoOp
@@ -179,10 +180,10 @@ let tests =
                 let student = Student.MkStudent ("Jack", 3)
                 let studentCreated = courseManagerAsync.AddStudent student
                 Expect.isTrue studentCreated.IsOk "student not created"
-                let snapshot = pgEventStore.TryGetLastAggregateSnapshot Student.Version Student.StorageName student.Id
+                let snapshot = pgEventStore.TryGetLastAggregateSnapshot StudentAggregate.Version StudentAggregate.StorageName student.Id
                 Expect.isTrue snapshot.IsOk "snapshot not found"
                 let (_, snap) = snapshot.OkValue
-                let student = Student.Deserialize snap
+                let student = StudentAggregate.Deserialize snap
                 Expect.isOk student "student not deserialized"
 
             testCase "add a studen, retrieve snapshot " <| fun _ ->
@@ -190,27 +191,27 @@ let tests =
                 let student = Student.MkStudent ("Jack", 3)
                 let studentCreated = courseManager.AddStudent student
                 Expect.isTrue studentCreated.IsOk "student not created"
-                let snapshot = pgEventStore.TryGetLastAggregateSnapshot Student.Version Student.StorageName student.Id
+                let snapshot = pgEventStore.TryGetLastAggregateSnapshot StudentAggregate.Version StudentAggregate.StorageName student.Id
                 Expect.isTrue snapshot.IsOk "snapshot not found"
                 let (_, snap) = snapshot.OkValue
-                let student = Student.Deserialize snap
+                let student = StudentAggregate.Deserialize snap
                 Expect.isOk student "student not deserialized"
 
             testCase "serialize and deserialize a student" <| fun _ ->
                 let student = Student.MkStudent ("Jack", 3)
-                let serialized = student.Serialize
-                let deserialized = Student.Deserialize serialized
+                let serialized = (StudentAggregate student).Serialize
+                let deserialized = StudentAggregate.Deserialize serialized
                 Expect.isOk deserialized "student not deserialized"
-                let student' =  deserialized.OkValue
+                let (StudentAggregate student') = deserialized.OkValue
                 Expect.equal student student' "must be equal"
 
             testCase "create a snapshot of student, retrieve it and deserialize it " <| fun _ ->
                 setUp ()
                 let student = Student.MkStudent ("Jack", 3)
-                let serialized = student.Serialize
-                let stored = pgEventStore.SetInitialAggregateState student.Id Student.Version Student.StorageName serialized
+                let serialized = (StudentAggregate student).Serialize
+                let stored = pgEventStore.SetInitialAggregateState student.Id StudentAggregate.Version StudentAggregate.StorageName serialized
                 Expect.isOk stored "should store the initial state"
-                let snapshot = pgEventStore.TryGetLastAggregateSnapshot Student.Version Student.StorageName student.Id
+                let snapshot = pgEventStore.TryGetLastAggregateSnapshot StudentAggregate.Version StudentAggregate.StorageName student.Id
                 Expect.isOk snapshot "snapshot not found"
                 let (_, snap) = snapshot.OkValue
                 Expect.equal snap serialized "snapshot not equal to serialized"

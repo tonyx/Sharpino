@@ -40,13 +40,6 @@ module Good =
                     |> Result.ofBool "Quantity not available"
                 return { this with Quantity = this.Quantity - quantity }
             }
-
-        static member StorageName = "_good"
-        static member Version = "_01"
-        static member Deserialize x = 
-            binarySerializer.Deserialize x
-        member this.Serialize  =
-            binarySerializer.Serialize this
             
 
     

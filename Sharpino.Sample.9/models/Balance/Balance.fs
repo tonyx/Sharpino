@@ -60,13 +60,5 @@ module Balance =
                 return result     
             }
         
-        static member Version = "_01"
-        static member StorageName = "_balance"
-        
-        static member Deserialize (json: string) =
-            jsonPSerializer.Deserialize<Balance> json
-        member this.Serialize =
-            jsonPSerializer.Serialize this
-        
         
             

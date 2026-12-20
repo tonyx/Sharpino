@@ -10,11 +10,13 @@
         <Content Include="appSettings.json" />
         <Compile Include="Definitions.fs" />
         <Compile Include="Models/Course/Course.fs" />
-        <Compile Include="Models/Course/Events.fs" />
-        <Compile Include="Models/Course/Commands.fs" />
         <Compile Include="Models/Student/Student.fs" />
-        <Compile Include="Models/Student/Events.fs" />
-        <Compile Include="Models/Student/Commands.fs" />
+        <Compile Include="Infrastructure/Course/CoursePersistence.fs" />
+        <Compile Include="Infrastructure/Course/Events.fs" />
+        <Compile Include="Infrastructure/Course/Commands.fs" />
+        <Compile Include="Infrastructure/Student/StudentPersistence.fs" />
+        <Compile Include="Infrastructure/Student/Events.fs" />
+        <Compile Include="Infrastructure/Student/Commands.fs" />
         <Compile Include="CourseManager.fs" />
         <Compile Include="Tests.fs" />
         <Compile Include="AsyncTests.fs" />

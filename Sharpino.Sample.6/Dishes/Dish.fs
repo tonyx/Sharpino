@@ -38,16 +38,6 @@ type Dish(id: Guid, name: String, ingredients: List<Guid>) =
             return Dish(this.Id, this.Name, newIgredients)
         }
 
-    static member StorageName =
-        "_dish"
-    static member Version =
-        "_01"
-    member this.Serialize =
-        this 
-        |> serializer.Serialize
-    static member Deserialize json =
-        serializer.Deserialize<Dish> json
-
 
 
 

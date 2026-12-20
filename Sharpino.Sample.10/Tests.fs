@@ -18,6 +18,7 @@ open Sharpino.Sample._10.Models.Counter
 open Sharpino.Sample._10.Models.Counter
 open Sharpino.Sample._10.Models.Consumer.CounterConsumer
 open Sharpino.Sample._10.Models.Events
+open Sharpino.Sample._10.Infrastructure
 open Sharpino.Storage
 open Sharpino.TestUtils
 open Sharpino.Cache
@@ -52,31 +53,31 @@ module Tests =
         |> Seq.find (fun s -> s.GetType() = typeof<CounterConsumer>)
         :?> CounterConsumer
    
-    counterConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Counter, CounterEvents, byte[]> (PgBinaryStore connection))
+    counterConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<CounterAggregate, CounterEvents, byte[]> (PgBinaryStore connection))
     
     let accountConsumer =
         services.GetServices<IHostedService>()
         |> Seq.find (fun s -> s.GetType() = typeof<AccountConsumer>)
         :?> AccountConsumer
         
-    accountConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Account, AccountEvents, byte[]> (PgBinaryStore connection))
+    accountConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<AccountAggregate, AccountEvents, byte[]> (PgBinaryStore connection))
     let rabbitMqCounterStateViewer = counterConsumer.GetAggregateState
     let rabbitMqAccountStateViewer = accountConsumer.GetAggregateState
     
     let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
     
     let counterMessageSender =
-        let streamName = Counter.Version + Counter.StorageName
+        let streamName = CounterAggregate.Version + CounterAggregate.StorageName
         mkMessageSender "127.0.0.1"streamName
         |> Result.get
    
     let accountMessageSender =
-        let streamName = Account.Version + Account.StorageName
+        let streamName = AccountAggregate.Version + AccountAggregate.StorageName
         mkMessageSender "127.0.0.1"streamName
         |> Result.get
     
-    aggregateMessageSenders.Add (Counter.Version + Counter.StorageName, counterMessageSender)
-    aggregateMessageSenders.Add (Account.Version + Account.StorageName, accountMessageSender)
+    aggregateMessageSenders.Add (CounterAggregate.Version + CounterAggregate.StorageName, counterMessageSender)
+    aggregateMessageSenders.Add (AccountAggregate.Version + AccountAggregate.StorageName, accountMessageSender)
     
     let messageSenders =
         MessageSenders.MessageSender
@@ -90,10 +91,10 @@ module Tests =
     #endif
     
     let setUp (eventStore: IEventStore<byte[]>) =
-        eventStore.Reset Counter.Version Counter.StorageName
-        eventStore.ResetAggregateStream Counter.Version Counter.StorageName
-        eventStore.Reset Account.Version Account.StorageName
-        eventStore.ResetAggregateStream Account.Version Account.StorageName
+        eventStore.Reset CounterAggregate.Version CounterAggregate.StorageName
+        eventStore.ResetAggregateStream CounterAggregate.Version CounterAggregate.StorageName
+        eventStore.Reset AccountAggregate.Version AccountAggregate.StorageName
+        eventStore.ResetAggregateStream AccountAggregate.Version AccountAggregate.StorageName
         AggregateCache3.Instance.Clear ()
   
     let eventStore = PgBinaryStore connection
@@ -102,7 +103,7 @@ module Tests =
     let counterApi = fun () -> CounterApi (eventStore, messageSenders, rabbitMqCounterStateViewer , rabbitMqAccountStateViewer)
     let timeout = 1000
     #else
-    let counterApi = fun () -> CounterApi (eventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<Counter, CounterEvents, byte[]> eventStore, getAggregateStorageFreshStateViewer<Account, AccountEvents, byte[]> eventStore)
+    let counterApi = fun () -> CounterApi (eventStore, MessageSenders.NoSender, getAggregateStorageFreshStateViewer<CounterAggregate, CounterEvents, byte[]> eventStore, getAggregateStorageFreshStateViewer<AccountAggregate, AccountEvents, byte[]> eventStore)
     let timeout = 0
     #endif
         
@@ -319,13 +320,13 @@ module Tests =
                 Expect.isOk (api.IncrementCounter counter.Id) "should be ok"
 
                 let pgStorage: IEventStore<byte[]> = eventStore :> IEventStore<byte[]>
-                let lastEventId = pgStorage.TryGetLastAggregateEventId Counter.Version Counter.StorageName counter.Id |> Option.defaultValue 0
+                let lastEventId = pgStorage.TryGetLastAggregateEventId CounterAggregate.Version CounterAggregate.StorageName counter.Id |> Option.defaultValue 0
 
                 // Inject a corrupt (undeserializable) binary event into the counter stream
                 let corruptBytes: byte[] = [| 0uy; 1uy; 2uy; 3uy; 4uy |]
                 let insertRes =
                     pgStorage.AddAggregateEventsMd
-                        lastEventId Counter.Version Counter.StorageName counter.Id "corrupt test" [corruptBytes]
+                        lastEventId CounterAggregate.Version CounterAggregate.StorageName counter.Id "corrupt test" [corruptBytes]
                 Expect.isOk insertRes "Corrupt event inserted"
 
                 // Unforgiving evolve fails
@@ -334,7 +335,7 @@ module Tests =
 
                 // Run aggregate sanitization using CounterNoOp
                 let sanitizeRes =
-                    Sharpino.Sanitizer.sanitizeAggregateStream<Counter, CounterEvents, byte[]>
+                    Sharpino.Sanitizer.sanitizeAggregateStream<CounterAggregate, CounterEvents, byte[]>
                         pgStorage
                         counter.Id
                         CounterEvents.CounterNoOp

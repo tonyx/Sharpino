@@ -14,6 +14,7 @@ open Sharpino.Sample._9.Item
 open Sharpino.Sample._9.ItemConsumer
 open Sharpino.Sample._9.ReservationConsumer
 open Sharpino.Sample._9.Reservation
+open Sharpino.Sample._9.Infrastructure
 open Sharpino.TestUtils
 open Sharpino.Cache
 open Sharpino.Sanitizer
@@ -21,11 +22,11 @@ open Sharpino.Sanitizer
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
-let pgStorageItemViewer = getAggregateStorageFreshStateViewer<Item, ItemEvent, string> pgEventStore
-let memoryStorageItemViewer = getAggregateStorageFreshStateViewer<Item, ItemEvent, string> memEventStore
+let pgStorageItemViewer = getAggregateStorageFreshStateViewer<ItemAggregate, ItemEvent, string> pgEventStore
+let memoryStorageItemViewer = getAggregateStorageFreshStateViewer<ItemAggregate, ItemEvent, string> memEventStore
 
-let pgStorageReservationViewer = getAggregateStorageFreshStateViewer<Reservation.Reservation, ReservationEvents.ReservationEvents, string> pgEventStore
-let memoryStorageReservationViewer = getAggregateStorageFreshStateViewer<Reservation.Reservation, ReservationEvents.ReservationEvents, string> memEventStore
+let pgStorageReservationViewer = getAggregateStorageFreshStateViewer<ReservationAggregate, ReservationEvents.ReservationEvents, string> pgEventStore
+let memoryStorageReservationViewer = getAggregateStorageFreshStateViewer<ReservationAggregate, ReservationEvents.ReservationEvents, string> memEventStore
 
 #if RABBITMQ
 let itemConsumer =
@@ -38,8 +39,8 @@ let reservationConsumer =
     |> Seq.find (fun s -> s.GetType() = typeof<ReservationConsumer>)
     :?> ReservationConsumer
 
-reservationConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Reservation.Reservation, ReservationEvents.ReservationEvents, string> pgEventStore)
-itemConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<Item, ItemEvent, string> pgEventStore)
+reservationConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<ReservationAggregate, ReservationEvents.ReservationEvents, string> pgEventStore)
+itemConsumer.SetFallbackAggregateStateRetriever (getAggregateStorageFreshStateViewer<ItemAggregate, ItemEvent, string> pgEventStore)
 
 let rabbitMqItemStateViewer = itemConsumer.GetAggregateState
 let rabbitMqReservationStateViewer = reservationConsumer.GetAggregateState
@@ -47,17 +48,17 @@ let rabbitMqReservationStateViewer = reservationConsumer.GetAggregateState
 let aggregateMessageSenders = System.Collections.Generic.Dictionary<string, MessageSender>()
 
 let itemMessageSender =
-    let streamName = Item.Version + Item.StorageName
+    let streamName = ItemAggregate.Version + ItemAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get
 
 let reservationMessageSender =
-    let streamName = Reservation.Version + Reservation.StorageName
+    let streamName = ReservationAggregate.Version + ReservationAggregate.StorageName
     mkMessageSender "127.0.0.1" streamName
     |> Result.get
 
-aggregateMessageSenders.Add(Item.Version+Item.StorageName, itemMessageSender)
-aggregateMessageSenders.Add(Reservation.Version+Reservation.StorageName, reservationMessageSender)
+aggregateMessageSenders.Add(ItemAggregate.Version+ItemAggregate.StorageName, itemMessageSender)
+aggregateMessageSenders.Add(ReservationAggregate.Version+ReservationAggregate.StorageName, reservationMessageSender)
 
 let messageSenders =
     MessageSenders.MessageSender
@@ -222,13 +223,13 @@ let tests =
             let addItem = itemManager.AddItem item
             Expect.isOk addItem "Item added successfully"
 
-            let lastEventId = pgEventStore.TryGetLastAggregateEventId Item.Version Item.StorageName item.Id |> Option.defaultValue 0
+            let lastEventId = pgEventStore.TryGetLastAggregateEventId ItemAggregate.Version ItemAggregate.StorageName item.Id |> Option.defaultValue 0
 
             // Inject corrupt event into item aggregate stream
             let corruptJson = """{"Case":"InvalidItemEvent","Item":999}"""
             let insertRes =
                 pgEventStore.AddAggregateEventsMd
-                    lastEventId Item.Version Item.StorageName item.Id "corrupt test" [corruptJson]
+                    lastEventId ItemAggregate.Version ItemAggregate.StorageName item.Id "corrupt test" [corruptJson]
             Expect.isOk insertRes "Corrupt event inserted"
 
             // Unforgiving evolve fails
@@ -238,7 +239,7 @@ let tests =
 
             // Run aggregate sanitization using ItemNoOp
             let sanitizeRes =
-                Sharpino.Sanitizer.sanitizeAggregateStream<Item, ItemEvent, string>
+                Sharpino.Sanitizer.sanitizeAggregateStream<ItemAggregate, ItemEvent, string>
                     pgEventStore
                     item.Id
                     ItemEvent.ItemNoOp

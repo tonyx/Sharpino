@@ -17,6 +17,7 @@ open Sharpino.Sample._9.Student
 open Sharpino.Sample._9.StudentConsumer
 open Sharpino.Sample._9.Teacher
 open Sharpino.Sample._9.TeacherConsumer
+open Sharpino.Sample._9.Infrastructure
 open Sharpino.Storage
 open DotNetEnv
 
@@ -34,18 +35,18 @@ module Common =
     let memEventStore = MemoryStorage.MemoryStorage()
 
     let setUp (eventStore: IEventStore<string>) =
-        eventStore.Reset Item.Version Item.StorageName
-        eventStore.ResetAggregateStream Item.Version Item.StorageName
-        eventStore.Reset Course.Version Course.StorageName
-        eventStore.ResetAggregateStream Course.Version Course.StorageName
-        eventStore.Reset Student.Version Student.StorageName
-        eventStore.ResetAggregateStream Student.Version Student.StorageName
-        eventStore.Reset Balance.Version Balance.StorageName
-        eventStore.ResetAggregateStream Balance.Version Balance.StorageName
-        eventStore.Reset Teacher.Version Teacher.StorageName
-        eventStore.ResetAggregateStream Teacher.Version Teacher.StorageName
-        eventStore.Reset Reservation.Reservation.Version Reservation.Reservation.StorageName
-        eventStore.ResetAggregateStream Reservation.Reservation.Version Reservation.Reservation.StorageName
+        eventStore.Reset ItemAggregate.Version ItemAggregate.StorageName
+        eventStore.ResetAggregateStream ItemAggregate.Version ItemAggregate.StorageName
+        eventStore.Reset CourseAggregate.Version CourseAggregate.StorageName
+        eventStore.ResetAggregateStream CourseAggregate.Version CourseAggregate.StorageName
+        eventStore.Reset StudentAggregate.Version StudentAggregate.StorageName
+        eventStore.ResetAggregateStream StudentAggregate.Version StudentAggregate.StorageName
+        eventStore.Reset BalanceAggregate.Version BalanceAggregate.StorageName
+        eventStore.ResetAggregateStream BalanceAggregate.Version BalanceAggregate.StorageName
+        eventStore.Reset TeacherAggregate.Version TeacherAggregate.StorageName
+        eventStore.ResetAggregateStream TeacherAggregate.Version TeacherAggregate.StorageName
+        eventStore.Reset ReservationAggregate.Version ReservationAggregate.StorageName
+        eventStore.ResetAggregateStream ReservationAggregate.Version ReservationAggregate.StorageName
         AggregateCache3.Instance.Clear()
 
     let inline getHistoryAggregateStorageFreshStateViewer<'A, 'E, 'F

@@ -12,40 +12,41 @@ open Sharpino.Storage
 
 open Sharpino.Template.Models
 open Sharpino.Template.Commons
+open Sharpino.Template.Infrastructure
 open Sharpino.MemoryStorage
 
 open FsToolkit.ErrorHandling
 open System
 
-type TodoManager(messageSenders: MessageSenders, eventStore: IEventStore<string>, todosViewer: AggregateViewer<Todo>) =
+type TodoManager(messageSenders: MessageSenders, eventStore: IEventStore<string>, todosViewer: AggregateViewer<TodoAggregate>) =
     new() =
         let memoryStorage = new MemoryStorage()
 
-        let viewer: AggregateViewer<Todo> =
-            fun id -> getAggregateStorageFreshStateViewer<Todo, TodoEvents, string> memoryStorage id
+        let viewer: AggregateViewer<TodoAggregate> =
+            fun id -> getAggregateStorageFreshStateViewer<TodoAggregate, TodoEvents, string> memoryStorage id
 
         TodoManager(NoSender, memoryStorage, viewer)
 
     member this.AddTodo(todo: Todo) =
-        result { return! todo |> runInit<Todo, TodoEvents, string> eventStore messageSenders }
+        result { return! TodoAggregate todo |> runInit<TodoAggregate, TodoEvents, string> eventStore messageSenders }
 
     member this.Start(id: TodoId) =
         result {
             return!
                 Activate DateTime.Now
-                |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders
+                |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders
         }
 
     member this.Complete(id: TodoId) =
         result {
             return!
                 Complete DateTime.Now
-                |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders
+                |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders
         }
 
     member this.GetTodo(id: TodoId) =
         result {
-            let! _, result = todosViewer id.Value
+            let! _, TodoAggregate result = todosViewer id.Value
             return result
         }
 
@@ -54,26 +55,26 @@ type TodoManager(messageSenders: MessageSenders, eventStore: IEventStore<string>
             let ct = defaultArg ct CancellationToken.None
 
             let! todos =
-                StateView.getAggregateStatesInATimeIntervalAsync<Todo, TodoEvents, string>
+                StateView.getAggregateStatesInATimeIntervalAsync<TodoAggregate, TodoEvents, string>
                     eventStore
                     DateTime.MinValue
                     DateTime.MaxValue
                     (ct |> Some)
 
-            return todos |>> snd
+            return todos |> List.map (fun (_, TodoAggregate t) -> t)
         }
 
     member this.UpdatePrivateData (id: TodoId) (privateData: string) =
         result {
             return!
                 UpdatePrivateData privateData
-                |> runAggregateCommand<Todo, TodoEvents, string> id.Value eventStore messageSenders
+                |> runAggregateCommand<TodoAggregate, TodoEvents, string> id.Value eventStore messageSenders
         }
 
     member this.GetSensibleEventsAsync(id: TodoId) =
         taskResult {
             let! events =
-                StateView.getFilteredAggregateEventsInATimeIntervalAsync<Todo, TodoEvents, string>
+                StateView.getFilteredAggregateEventsInATimeIntervalAsync<TodoAggregate, TodoEvents, string>
                     id.Value
                     eventStore
                     DateTime.MinValue
@@ -99,8 +100,8 @@ type TodoManager(messageSenders: MessageSenders, eventStore: IEventStore<string>
 
             let! replaceSensibleData =
                 eventStore.GDPRReplaceEventsByPredicate
-                    Todo.Version
-                    Todo.StorageName
+                    TodoAggregate.Version
+                    TodoAggregate.StorageName
                     id.Value
                     composedReplacementPredicate
                     serializedUpdatePrivateData
@@ -123,8 +124,8 @@ type TodoManager(messageSenders: MessageSenders, eventStore: IEventStore<string>
 
             let! replaceSensibleData =
                 eventStore.GDPRReplaceEventsByPredicateAsync(
-                    Todo.Version,
-                    Todo.StorageName,
+                    TodoAggregate.Version,
+                    TodoAggregate.StorageName,
                     id.Value,
                     composedReplacementPredicate,
                     serializedUpdatePrivateData

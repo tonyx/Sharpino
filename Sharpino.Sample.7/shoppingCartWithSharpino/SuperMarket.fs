@@ -9,6 +9,7 @@ open ShoppingCart.GoodsContainerEvents
 open ShoppingCart.GoodsContainerCommands
 open ShoppingCart.Cart
 open ShoppingCart.CartEvents
+open ShoppingCart.Infrastructure
 
 open System
 open Sharpino
@@ -26,63 +27,63 @@ module Supermarket =
     let emptyMessageSender =
         fun version name aggregateId eventId events -> Result.Ok ()
 
-    type Supermarket (eventStore: IEventStore<'F>, eventBroker: MessageSenders, goodsContainerViewer:StateViewer<GoodsContainer>, goodsViewer:AggregateViewer<Good>, cartViewer:AggregateViewer<Cart> ) =
+    type Supermarket (eventStore: IEventStore<'F>, eventBroker: MessageSenders, goodsContainerViewer:StateViewer<GoodsContainerContext>, goodsViewer:AggregateViewer<GoodAggregate>, cartViewer:AggregateViewer<CartAggregate> ) =
         new (eventStore: IEventStore<'F>, eventBroker: MessageSenders) =
-            let goodsContainerViewer:StateViewer<GoodsContainer> = getStorageFreshStateViewer<GoodsContainer, GoodsContainerEvents, string> eventStore
-            let goodsViewer:AggregateViewer<Good> = getAggregateStorageFreshStateViewer<Good, GoodEvents, string> eventStore
-            let cartViewer:AggregateViewer<Cart> = getAggregateStorageFreshStateViewer<Cart, CartEvents, string> eventStore
+            let goodsContainerViewer:StateViewer<GoodsContainerContext> = getStorageFreshStateViewer<GoodsContainerContext, GoodsContainerEvents, string> eventStore
+            let goodsViewer:AggregateViewer<GoodAggregate> = getAggregateStorageFreshStateViewer<GoodAggregate, GoodEvents, string> eventStore
+            let cartViewer:AggregateViewer<CartAggregate> = getAggregateStorageFreshStateViewer<CartAggregate, CartEvents, string> eventStore
             Supermarket (eventStore, eventBroker, goodsContainerViewer, goodsViewer, cartViewer)
 
         member this.GoodRefs = 
             result {
-                let! (_, state) = goodsContainerViewer ()
+                let! (_, GoodsContainerContext state) = goodsContainerViewer ()
                 return state.GoodRefs
             }
         member this.CartRefs =
             result {
-                let! (_, state) = goodsContainerViewer ()
+                let! (_, GoodsContainerContext state) = goodsContainerViewer ()
                 return state.CartRefs
             }
 
         member this.GetGoodsQuantity (goodId: Guid) = 
             result {
-                let! (_, state) = goodsViewer goodId
+                let! (_, GoodAggregate state) = goodsViewer goodId
                 return state.Quantity
             }
 
         member this.AddQuantity (goodId: Guid, quantity: int) = 
             result {
-                let! (_, state) = goodsViewer goodId
+                let! (_, GoodAggregate state) = goodsViewer goodId
                 let command = GoodCommands.AddQuantity  quantity
                 return! 
                     command 
-                    |> runAggregateCommand<Good, GoodEvents, string> goodId eventStore eventBroker
+                    |> runAggregateCommand<GoodAggregate, GoodEvents, string> goodId eventStore eventBroker
             }
         
         member this.SetPrice (goodId: Guid, price: decimal) = 
             result {
-                let! (_, state) = goodsViewer goodId
+                let! (_, GoodAggregate state) = goodsViewer goodId
                 let command = GoodCommands.ChangePrice  price
                 return! 
                     command 
-                    |> runAggregateCommand<Good, GoodEvents, string> goodId eventStore eventBroker
+                    |> runAggregateCommand<GoodAggregate, GoodEvents, string> goodId eventStore eventBroker
             }
             
         member this.Goods=
             result {
                 let! goods =
-                    getAllAggregateStates<Good, GoodEvents, 'F>
+                    getAllAggregateStates<GoodAggregate, GoodEvents, 'F>
                         eventStore
 
-                return goods |>> snd  
+                return goods |>> (snd >> fun (GoodAggregate g) -> g)
             }
         
         member this.AddGood (good: Good)     =
             result
                 {
                     let! existingGoods =
-                        getAllFilteredAggregateStates<Good, GoodEvents, 'F>
-                            (fun g -> g.Name = good.Name)
+                        getAllFilteredAggregateStates<GoodAggregate, GoodEvents, 'F>
+                            (fun (GoodAggregate g) -> g.Name = good.Name)
                             eventStore
                     let! existsWithTheSameName =
                         existingGoods
@@ -90,47 +91,47 @@ module Supermarket =
                         |> Result.ofBool "Good already in items list"
                         
                     let! shoultNotExits =
-                        StateView.getAggregateFreshState<Good, GoodEvents, 'F> good.Id eventStore
+                        StateView.getAggregateFreshState<GoodAggregate, GoodEvents, 'F> good.Id eventStore
                         |> Result.toOption
                         |> Option.isNone
                         |> Result.ofBool "Good already in items list"
                         
                     let! goodAdded =
-                        good
-                        |> runInit<Good, GoodEvents,'F> eventStore eventBroker
+                        GoodAggregate good
+                        |> runInit<GoodAggregate, GoodEvents,'F> eventStore eventBroker
                     return ()     
                 }
        
         member this.RetrieveGoodBypassingContainer (id: Guid)    =     
             result {
-                let! (_, state) = goodsViewer id
+                let! (_, GoodAggregate state) = goodsViewer id
                 return state
             }
 
         member this.RemoveGood (id: Guid) = 
             result {
-                let! (_, good) = goodsViewer id
+                let! (_, GoodAggregate good) = goodsViewer id
                 return! 
-                    runDelete<Good, GoodEvents, string> eventStore eventBroker id (fun _ -> true)
+                    runDelete<GoodAggregate, GoodEvents, string> eventStore eventBroker id (fun _ -> true)
             }
 
         member this.AddCart (cart: Cart) = 
             result {
                 return! 
-                    cart
-                    |> runInit<Cart, CartEvents,'F> eventStore eventBroker
+                    CartAggregate cart
+                    |> runInit<CartAggregate, CartEvents,'F> eventStore eventBroker
             }
 
         member this.GetCart (cartRef: Guid) = 
             result {
-                let! (_, state) = cartViewer cartRef
+                let! (_, CartAggregate state) = cartViewer cartRef
                 return state
             }
 
         member this.AddGoodToCart (cartId: Guid, goodId: Guid, quantity: int) =
             result {
-                let removeQuantity: AggregateCommand<Good, GoodEvents> = GoodCommands.RemoveQuantity quantity
-                let addGood: AggregateCommand<Cart, CartEvents> = CartCommands.AddGood (goodId, quantity) 
+                let removeQuantity: AggregateCommand<GoodAggregate, GoodEvents> = GoodCommands.RemoveQuantity quantity
+                let addGood: AggregateCommand<CartAggregate, CartEvents> = CartCommands.AddGood (goodId, quantity) 
                 return! 
                     runTwoNAggregateCommands 
                         [goodId]
@@ -146,8 +147,8 @@ module Supermarket =
                 let commands = 
                     goods
                     |> List.map (fun (goodId, quantity) -> 
-                        let removeSomeQuantity: AggregateCommand<Good, GoodEvents> = GoodCommands.RemoveQuantity quantity
-                        let addGood: AggregateCommand<Cart, CartEvents> = CartCommands.AddGood (goodId, quantity) 
+                        let removeSomeQuantity: AggregateCommand<GoodAggregate, GoodEvents> = GoodCommands.RemoveQuantity quantity
+                        let addGood: AggregateCommand<CartAggregate, CartEvents> = CartCommands.AddGood (goodId, quantity) 
                         (removeSomeQuantity, addGood)
                     )
                 let goodIds = goods |>> fst
@@ -171,7 +172,7 @@ module Supermarket =
         member this.AddGoodsToCart2 (cartId: Guid, goods: (Guid * int) list) = 
             taskResult
                 {
-                    let removeCommands: List<AggregateCommand<Good, GoodEvents>> =
+                    let removeCommands: List<AggregateCommand<GoodAggregate, GoodEvents>> =
                         goods
                         |> List.map (fun (goodId, quantity) ->  GoodCommands.RemoveQuantity quantity)
                     let cartCommand =
@@ -199,8 +200,8 @@ module Supermarket =
                 let commands = 
                     goods
                     |> List.map (fun (goodId, quantity) -> 
-                        let removeSomeQuantity: AggregateCommand<Good, GoodEvents> = GoodCommands.RemoveQuantity quantity
-                        let addGood: AggregateCommand<Cart, CartEvents> = CartCommands.AddGood (goodId, quantity) 
+                        let removeSomeQuantity: AggregateCommand<GoodAggregate, GoodEvents> = GoodCommands.RemoveQuantity quantity
+                        let addGood: AggregateCommand<CartAggregate, CartEvents> = CartCommands.AddGood (goodId, quantity) 
                         (removeSomeQuantity, addGood)
                     )
                 let goodIds = goods |>> fst

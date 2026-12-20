@@ -32,13 +32,6 @@ module Transporter =
             }
         member this.SetSite (siteId: SiteId) =
             { this with CurrentLocation = Some siteId } |> Ok
-            
-        static member StorageName = "_truck"
-        static member Version = "_01"
-        static member Deserialize x = 
-            jsonPSerializer.Deserialize<Transporter> x
-        member this.Serialize =
-            jsonPSerializer.Serialize this
         
         
         

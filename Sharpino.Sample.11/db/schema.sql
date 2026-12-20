@@ -1,4 +1,4 @@
-\restrict rGXXEkKlL1SThKmqbg1HeGQwXihJIZDdf1I2eUzZo6OxL8yRLhH2xeoPqGxhU8B
+\restrict f5ZYgqFGX6THCTIfSVtC1JgVWVv78toSeKOjkTRI5UcLY29cLjG6wmyAdlcdK6i
 
 -- Dumped from database version 17.9 (Homebrew)
 -- Dumped by pg_dump version 17.9 (Homebrew)
@@ -1135,7 +1135,7 @@ ALTER TABLE ONLY public.snapshots_01_student
 -- PostgreSQL database dump complete
 --
 
-\unrestrict rGXXEkKlL1SThKmqbg1HeGQwXihJIZDdf1I2eUzZo6OxL8yRLhH2xeoPqGxhU8B
+\unrestrict f5ZYgqFGX6THCTIfSVtC1JgVWVv78toSeKOjkTRI5UcLY29cLjG6wmyAdlcdK6i
 
 
 --

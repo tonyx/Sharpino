@@ -175,15 +175,4 @@ module rec SeatRow =
                 }
             result
 
-        member this.Serialize =
-            this
-            |> jsonPSerializer.Serialize
-        
-        static member Deserialize (json: string) =
-            jsonPSerializer.Deserialize<SeatsRow> json
-        
-        static member Version = "_01"
-        
-        static member StorageName = "_seatrow"
-
 

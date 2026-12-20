@@ -25,20 +25,21 @@ open ShoppingCartBinary.GoodCommands
 open ShoppingCartBinary.CartEvents
 open ShoppingCartBinary.GoodsContainerEvents
 open ShoppingCartBinary.Supermarket
+open ShoppingCartBinary.Infrastructure
 
 open Microsoft.Extensions.DependencyInjection
 open Microsoft.Extensions.Hosting
 
 let setUp (eventStore: IEventStore<'F>) =
 
-    eventStore.Reset GoodsContainer.Version GoodsContainer.StorageName
-    eventStore.Reset Good.Version Good.StorageName
-    eventStore.ResetAggregateStream Good.Version Good.StorageName
+    eventStore.Reset GoodsContainerContext.Version GoodsContainerContext.StorageName
+    eventStore.Reset GoodAggregate.Version GoodAggregate.StorageName
+    eventStore.ResetAggregateStream GoodAggregate.Version GoodAggregate.StorageName
 
-    eventStore.Reset Cart.Version Cart.StorageName
-    eventStore.ResetAggregateStream Cart.Version Cart.StorageName
+    eventStore.Reset CartAggregate.Version CartAggregate.StorageName
+    eventStore.ResetAggregateStream CartAggregate.Version CartAggregate.StorageName
 
-    StateCache2<GoodsContainer>.Instance.Invalidate()
+    StateCache2<GoodsContainerContext>.Instance.Invalidate()
     AggregateCache3.Instance.Clear()
 
 Env.Load()
@@ -104,14 +105,14 @@ let emptyMessageSenders =
     fun queueName ->
         fun message ->
             ValueTask.CompletedTask
-let goodsViewer = getAggregateStorageFreshStateViewer<Good, GoodEvents, byte[]> eventStore
-let cartViewer = getAggregateStorageFreshStateViewer<Cart, CartEvents, byte[]> eventStore
+let goodsViewer = getAggregateStorageFreshStateViewer<GoodAggregate, GoodEvents, byte[]> eventStore
+let cartViewer = getAggregateStorageFreshStateViewer<CartAggregate, CartEvents, byte[]> eventStore
 
 let goodsViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Good, GoodEvents, byte[]> eventStore None id |> Async.AwaitTask |> Async.RunSynchronously
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<GoodAggregate, GoodEvents, byte[]> eventStore None id |> Async.AwaitTask |> Async.RunSynchronously
 let cartViewerAsync = 
-    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<Cart, CartEvents, byte[]> eventStore None id |> Async.AwaitTask |> Async.RunSynchronously
-let goodsContainerViewer = getStorageFreshStateViewer<GoodsContainer, GoodsContainerEvents, byte[]> eventStore
+    fun (id: Guid) -> getAggregateStorageFreshStateViewerAsync<CartAggregate, CartEvents, byte[]> eventStore None id |> Async.AwaitTask |> Async.RunSynchronously
+let goodsContainerViewer = getStorageFreshStateViewer<GoodsContainerContext, GoodsContainerEvents, byte[]> eventStore
 
 let doNothingBroker: IEventBroker<byte[]> = 
     {
@@ -505,16 +506,16 @@ let tests =
 
             Expect.isOk goodAdded "should be ok"
 
-            let addQuantityCommand:AggregateCommand<Good,GoodEvents> = GoodCommands.AddQuantity 1
+            let addQuantityCommand:AggregateCommand<GoodAggregate,GoodEvents> = GoodCommands.AddQuantity 1
 
             Thread.Sleep(delay)
             let undoer = addQuantityCommand.Undoer
             let firstShotUndoer = undoer |> Option.get
-            let undoerEvents = firstShotUndoer good goodsViewer
+            let undoerEvents = firstShotUndoer (GoodAggregate good) goodsViewer
             Expect.isOk undoerEvents "should be ok"
 
             System.Threading.Thread.Sleep(delay)
-            let addQuantity = runAggregateCommand<Good, GoodEvents, byte[]> good.Id eventStore messageSender addQuantityCommand
+            let addQuantity = runAggregateCommand<GoodAggregate, GoodEvents, byte[]> good.Id eventStore messageSender addQuantityCommand
             Expect.isOk addQuantity "should be ok"
             Thread.Sleep(delay)
             let goodRetrieved = supermarket.RetrieveGoodBypassingContainer good.Id |> Result.get
@@ -534,12 +535,12 @@ let tests =
 
             Expect.isOk goodAdded "should be ok"
 
-            let addQuantityCommand:AggregateCommand<Good,GoodEvents> = GoodCommands.AddQuantity 1
+            let addQuantityCommand:AggregateCommand<GoodAggregate,GoodEvents> = GoodCommands.AddQuantity 1
 
             let undoer = addQuantityCommand.Undoer
             let firstShotUndoer = undoer |> Option.get
             System.Threading.Thread.Sleep(delay)
-            let undoerEvents = firstShotUndoer good goodsViewer
+            let undoerEvents = firstShotUndoer (GoodAggregate good) goodsViewer
             Expect.isOk undoerEvents "should be ok"
 
             let undoerEvents' = undoerEvents |> Result.get
@@ -583,13 +584,13 @@ let tests =
             Expect.isOk added "should be ok"
 
             let pgStorage: IEventStore<byte[]> = eventStore :> IEventStore<byte[]>
-            let lastEventId = pgStorage.TryGetLastAggregateEventId Good.Version Good.StorageName good.Id |> Option.defaultValue 0
+            let lastEventId = pgStorage.TryGetLastAggregateEventId GoodAggregate.Version GoodAggregate.StorageName good.Id |> Option.defaultValue 0
             
             // Inject corrupt event into good aggregate stream
             let corruptBytes: byte[] = [| 0uy; 1uy; 2uy; 3uy; 4uy |]
             let insertRes = 
                 pgStorage.AddAggregateEventsMd 
-                    lastEventId Good.Version Good.StorageName good.Id "corrupt test" [corruptBytes]
+                    lastEventId GoodAggregate.Version GoodAggregate.StorageName good.Id "corrupt test" [corruptBytes]
             Expect.isOk insertRes "Corrupt event inserted"
 
             // Unforgiving evolve fails
@@ -599,7 +600,7 @@ let tests =
 
             // Run aggregate sanitization using GoodNoOp
             let sanitizeRes = 
-                Sharpino.Sanitizer.sanitizeAggregateStream<Good, GoodEvents, byte[]>
+                Sharpino.Sanitizer.sanitizeAggregateStream<GoodAggregate, GoodEvents, byte[]>
                     pgStorage
                     good.Id
                     GoodEvents.GoodNoOp

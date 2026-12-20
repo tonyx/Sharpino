@@ -64,39 +64,3 @@ module rec Course =
                                             this.Students |> List.filter (fun x -> x <> studentId)
                             }
                     }
-            
-            static member Version = "_01"
-            static member StorageName = "_course"
-            static member Deserialize(x: string): Result<Course, string> =
-                let firstTry = jsonPSerializer.Deserialize<Course> x
-                match firstTry with
-                | Ok x -> x |> Ok
-                | Error e ->
-                    let secondTry = jsonPSerializer.Deserialize<Curse001> x
-                    match secondTry with
-                    | Ok x -> x.Upcast() |> Ok
-                    | Error e1 ->
-                        Error (e + " " + e1)
-                    
-            member this.Serialize =
-                this
-                |> jsonPSerializer.Serialize
-            
-   
-    type Curse001 =
-        {
-            Id: Guid
-            Name: string
-            Students: List<Guid>
-            MaxNumberOfStudents: int
-        }
-        with
-            static member Deserialize x =
-                jsonPSerializer.Deserialize<Curse001> x
-            member this.Upcast(): Course =
-                {   Name = this.Name
-                    Id = this.Id
-                    Students = this.Students
-                    MaxNumberOfStudents = this.MaxNumberOfStudents
-                    Teachers = []
-                }

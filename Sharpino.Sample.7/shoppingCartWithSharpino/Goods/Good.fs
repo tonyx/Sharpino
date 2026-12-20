@@ -39,14 +39,6 @@ module Good =
                     this.Quantity - quantity >= 0
                     |> Result.ofBool "Quantity not available"
                 return { this with Quantity = this.Quantity - quantity }
-            }     
-
-        static member StorageName = "_good"
-        static member Version = "_01"
-
-        static member Deserialize x = 
-            jsonPSerializer.Deserialize x
-        member this.Serialize  =
-            jsonPSerializer.Serialize this
+            }
             
 

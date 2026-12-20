@@ -14,6 +14,7 @@ open Sharpino.Sample._11.CourseManager
 open DotNetEnv
 open Sharpino.Sample._11.Student
 open Sharpino.Sample._11.StudentEvents
+open Sharpino.Sample._11.Infrastructure
 open Sharpino.Storage
 
 
@@ -28,15 +29,15 @@ let connection =
 let pgEventStore:IEventStore<string> = PgStorage.PgEventStore connection
 
 let setUp () =
-    pgEventStore.Reset Student.Version Student.StorageName
-    pgEventStore.ResetAggregateStream Student.Version Student.StorageName
-    pgEventStore.Reset Course.Version Course.StorageName
-    pgEventStore.ResetAggregateStream Course.Version Course.StorageName
+    pgEventStore.Reset StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.ResetAggregateStream StudentAggregate.Version StudentAggregate.StorageName
+    pgEventStore.Reset CourseAggregate.Version CourseAggregate.StorageName
+    pgEventStore.ResetAggregateStream CourseAggregate.Version CourseAggregate.StorageName
     AggregateCache3.Instance.Clear()
 
 
-let courseViewer = getAggregateStorageFreshStateViewer<Course, CourseEvents, string> pgEventStore
-let studentViewer = getAggregateStorageFreshStateViewer<Student, StudentEvents, string> pgEventStore
+let courseViewer = getAggregateStorageFreshStateViewer<CourseAggregate, CourseEvents, string> pgEventStore
+let studentViewer = getAggregateStorageFreshStateViewer<StudentAggregate, StudentEvents, string> pgEventStore
 
 let courseManager =
     CourseManager(
@@ -45,7 +46,7 @@ let courseManager =
         studentViewer,
         MessageSenders.NoSender,
             fun () ->
-                StateView.getAllAggregateStates<Student, StudentEvents, string>
+                StateView.getAllAggregateStates<StudentAggregate, StudentEvents, string>
                    pgEventStore
         )
 [<Tests>]
@@ -79,13 +80,13 @@ let tests =
            let course = Course.MkCourse ("course", 10)
            let added = courseManager.AddCourse course
            let removeCache = AggregateCache3.Instance.Clear ()
-           let retrieved = Sharpino.StateView.getLastAggregateSnapshot<Course, string> course.CourseId.Id Course.Version Course.StorageName pgEventStore
+           let retrieved = Sharpino.StateView.getLastAggregateSnapshot<CourseAggregate, string> course.CourseId.Id CourseAggregate.Version CourseAggregate.StorageName pgEventStore
            Expect.isOk retrieved "should be ok"
            let retrievedOkValue = retrieved.OkValue
            Expect.isSome retrievedOkValue "should be some"
            let retrievedOkValueValue = retrievedOkValue.Value
            let retrievedOkValueValueId = retrievedOkValueValue |> fst
-           let retrievedOkValueValueState = retrievedOkValueValue |> snd
+           let (_, CourseAggregate retrievedOkValueValueState) = retrievedOkValueValue
            Expect.equal course.CourseId retrievedOkValueValueState.CourseId "should be equal"
            
     ]

@@ -18,6 +18,7 @@ open Sharpino.Sample._15.EnrollmentEvents
 open Sharpino.Sample._15.EnrollmentCommands
 open Sharpino.Sample._15.Commons.Definitions
 open Sharpino.Sample._15.Details
+open Sharpino.Sample._15.Infrastructure
 open FsToolkit.ErrorHandling
 open System
 
@@ -26,39 +27,39 @@ module CourseManager =
         (
             eventStore: IEventStore<string>,
             messageSenders: MessageSenders,
-            courseViewer: AggregateViewer<Course>,
-            studentViewer: AggregateViewer<Student>,
-            enrollmentViewer: AggregateViewer<Enrollments>
+            courseViewer: AggregateViewer<CourseAggregate>,
+            studentViewer: AggregateViewer<StudentAggregate>,
+            enrollmentViewer: AggregateViewer<EnrollmentsAggregate>
         ) =
 
         member this.AddCourse (course: Course) =
             result
                 {
                     return!
-                        runInit<Course, CourseEvents, string>
+                        runInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                 }
         member this.AddCourseAsync (course: Course, ?ct: CancellationToken) =
             let ct = defaultArg ct CancellationToken.None
             taskResult
                 {
                     return!
-                        runInitAsync<Course, CourseEvents, string>
+                        runInitAsync<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        course
+                        (CourseAggregate course)
                         (Some ct)
                 }
         member this.AddCourses (courses: Course[]) =
             result
                 {
                     return!
-                        runMultipleInit<Course, CourseEvents, string>
+                        runMultipleInit<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        courses
+                        (courses |> Array.map CourseAggregate)
                 }
        
         member this.AddCoursesAsync (courses: Course[], ?ct: CancellationToken) =
@@ -66,10 +67,10 @@ module CourseManager =
             taskResult
                 {
                     return!
-                        runMultipleInitAsync<Course, CourseEvents, string>
+                        runMultipleInitAsync<CourseAggregate, CourseEvents, string>
                         eventStore
                         messageSenders
-                        courses
+                        (courses |> Array.map CourseAggregate)
                         (Some ct)
                 }
 
@@ -77,20 +78,20 @@ module CourseManager =
             result
                 {
                     return!
-                        runInit<Student, StudentEvents, string>
+                        runInit<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                 }
         member this.AddStudentAsync (student: Student, ?ct: CancellationToken) =
             let ct = defaultArg ct CancellationToken.None
             taskResult
                 {
                     return!
-                        runInitAsync<Student, StudentEvents, string>
+                        runInitAsync<StudentAggregate, StudentEvents, string>
                         eventStore
                         messageSenders
-                        student
+                        (StudentAggregate student)
                         (Some ct)
                 }
         
@@ -99,7 +100,7 @@ module CourseManager =
                 {
                     let renameCommand = CourseCommands.Rename newName
                     let! result =
-                        runAggregateCommand<Course, CourseEvents, string>
+                        runAggregateCommand<CourseAggregate, CourseEvents, string>
                             id.Id
                             eventStore
                             messageSenders
@@ -111,14 +112,14 @@ module CourseManager =
             result {
                 let existing = enrollmentViewer enrollmentId.Id
                 match existing with
-                | Ok (_, enrollments) ->
+                | Ok (_, EnrollmentsAggregate enrollments) ->
                     return enrollments
                 | Error _ ->
                     let newEnrollments = { EnrollmentId = enrollmentId; Enrollments = [] }
-                    do! runInit<Enrollments, EnrollmentEvents, string>
+                    do! runInit<EnrollmentsAggregate, EnrollmentEvents, string>
                             eventStore
                             messageSenders
-                            newEnrollments
+                            (EnrollmentsAggregate newEnrollments)
                     return newEnrollments
             }
 
@@ -127,7 +128,7 @@ module CourseManager =
                 let! enrollments = this.GetEnrollments studentId
                 let! courses =
                     enrollments
-                    |> List.map (fun e -> courseViewer e.CourseId.Id |> Result.map snd)
+                    |> List.map (fun e -> courseViewer e.CourseId.Id |> Result.map (snd >> fun (CourseAggregate c) -> c))
                     |> Result.sequence
                 return courses
             }
@@ -137,7 +138,7 @@ module CourseManager =
                 let! enrollments = this.GetEnrollmentsForCourse courseId
                 let! students =
                     enrollments
-                    |> List.map (fun e -> studentViewer e.StudentId.Id |> Result.map snd)
+                    |> List.map (fun e -> studentViewer e.StudentId.Id |> Result.map (snd >> fun (StudentAggregate s) -> s))
                     |> Result.sequence
                 return students
             }
@@ -162,13 +163,13 @@ module CourseManager =
 
         member this.GetEnrollments () =
             result {
-                let! _, enrollments = enrollmentViewer enrollmentId.Id
+                let! _, EnrollmentsAggregate enrollments = enrollmentViewer enrollmentId.Id
                 return enrollments
             }
         
         member this.GetEphemeralDetails (studentId: StudentId) =
             result {
-                let! (_, student) = studentViewer studentId.Id
+                let! (_, StudentAggregate student) = studentViewer studentId.Id
                 let! courses = this.GetCourses studentId
                 return { Student = student; EnrolledInCourses = courses }
             }
@@ -217,7 +218,7 @@ module CourseManager =
                     
                 let command = EnrollmentCommands.AddEnrollment enrollmentItem
                 let! result = 
-                    runAggregateCommand<Enrollments, EnrollmentEvents, string>
+                    runAggregateCommand<EnrollmentsAggregate, EnrollmentEvents, string>
                         enrollmentId.Id
                         eventStore
                         messageSenders
@@ -227,17 +228,17 @@ module CourseManager =
             
         member this.GetAllEnrollmentEvents () =
             taskResult {
-                let! enrollmentEvents = StateView.getFilteredAggregateEventsInATimeIntervalAsync<Enrollments, EnrollmentEvents, string> Enrollment.enrollmentId.Id eventStore DateTime.MinValue DateTime.MaxValue (fun _ -> true) None
+                let! enrollmentEvents = StateView.getFilteredAggregateEventsInATimeIntervalAsync<EnrollmentsAggregate, EnrollmentEvents, string> Enrollment.enrollmentId.Id eventStore DateTime.MinValue DateTime.MaxValue (fun _ -> true) None
                 return enrollmentEvents
             }    
         member this.GetAllEnrollmentEvents2 () =
             taskResult {
-                let! enrollmentEvents = StateView.getFilteredMultipleAggregateEventsInATimeIntervalAsync<Enrollments, EnrollmentEvents, string> [Enrollment.enrollmentId.Id] eventStore DateTime.MinValue DateTime.MaxValue (fun _ -> true) None
+                let! enrollmentEvents = StateView.getFilteredMultipleAggregateEventsInATimeIntervalAsync<EnrollmentsAggregate, EnrollmentEvents, string> [Enrollment.enrollmentId.Id] eventStore DateTime.MinValue DateTime.MaxValue (fun _ -> true) None
                 return enrollmentEvents
             }
         
         member this.GetAllEnrollmentEvents3 () =
             taskResult {
-                let! events = StateView.GetAllAggregateEventsInATimeIntervalAsync<Enrollments, EnrollmentEvents, string> eventStore DateTime.MinValue DateTime.MaxValue None
+                let! events = StateView.GetAllAggregateEventsInATimeIntervalAsync<EnrollmentsAggregate, EnrollmentEvents, string> eventStore DateTime.MinValue DateTime.MaxValue None
                 return events
             }    
