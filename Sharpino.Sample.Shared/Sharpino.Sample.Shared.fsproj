@@ -17,7 +17,7 @@
   <ItemGroup>
     <PackageReference Include="Log4net" Version="3.2.0" />
     <PackageReference Include="Fable.Core" Version="4.5.0" />
-    <PackageReference Include="Sharpino.Core" Version="2.3.1" />
+    <PackageReference Include="Sharpino.Core" Version="7.0.6" />
   </ItemGroup>
 
 </Project>
